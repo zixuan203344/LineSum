@@ -381,6 +381,7 @@ fn show_title_bar(ctx: &egui::Context, app: &mut FacitApp) {
 
     egui::TopBottomPanel::top("custom_title_bar")
         .exact_height(TITLE_HEIGHT)
+        .show_separator_line(false)
         .frame(
             egui::Frame::new()
                 .fill(Color32::from_rgb(15, 19, 27))
