@@ -4,6 +4,8 @@ Facit is a fast, native calculation notebook inspired by Numi. Write calculation
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
+![Facit showing live calculations, variables, unit conversions, and aligned results](assets/facit.png)
+
 ## Highlights
 
 - Live, line-by-line calculations with normal arithmetic precedence
