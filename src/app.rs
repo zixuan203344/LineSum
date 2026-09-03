@@ -171,6 +171,7 @@ impl eframe::App for FacitApp {
         }
 
         handle_borderless_resize(ctx);
+        paint_window_backdrop(ctx);
         show_title_bar(ctx, self);
 
         egui::CentralPanel::default()
@@ -362,6 +363,19 @@ fn handle_borderless_resize(ctx: &egui::Context) {
     }
 }
 
+fn paint_window_backdrop(ctx: &egui::Context) {
+    let corners = if ctx.input(|input| input.viewport().maximized.unwrap_or(false)) {
+        egui::CornerRadius::ZERO
+    } else {
+        egui::CornerRadius::same(10)
+    };
+    ctx.layer_painter(egui::LayerId::background()).rect_filled(
+        ctx.screen_rect(),
+        corners,
+        Color32::from_rgb(14, 18, 25),
+    );
+}
+
 fn show_title_bar(ctx: &egui::Context, app: &mut FacitApp) {
     const BUTTON_WIDTH: f32 = 46.0;
     const TITLE_HEIGHT: f32 = 36.0;
@@ -520,6 +534,13 @@ fn show_title_bar(ctx: &egui::Context, app: &mut FacitApp) {
                     }
                 });
             });
+
+            let separator_rect = egui::Rect::from_min_max(
+                egui::pos2(title_rect.left(), title_rect.bottom() - 1.0),
+                egui::pos2(title_rect.right(), title_rect.bottom()),
+            );
+            ui.painter()
+                .rect_filled(separator_rect, 0.0, Color32::from_rgb(39, 47, 60));
         });
 }
 
