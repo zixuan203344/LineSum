@@ -172,7 +172,7 @@ impl eframe::App for FacitApp {
 
         handle_borderless_resize(ctx);
         paint_window_backdrop(ctx);
-        show_title_bar(ctx, self);
+        let title_bar_bottom = show_title_bar(ctx, self);
 
         egui::CentralPanel::default()
             .frame(
@@ -316,6 +316,8 @@ impl eframe::App for FacitApp {
                             });
                     });
             });
+
+        paint_title_bar_separator(ctx, title_bar_bottom);
     }
 }
 
@@ -376,7 +378,7 @@ fn paint_window_backdrop(ctx: &egui::Context) {
     );
 }
 
-fn show_title_bar(ctx: &egui::Context, app: &mut FacitApp) {
+fn show_title_bar(ctx: &egui::Context, app: &mut FacitApp) -> f32 {
     const BUTTON_WIDTH: f32 = 46.0;
     const TITLE_HEIGHT: f32 = 36.0;
     const APP_CONTROLS_WIDTH: f32 = 330.0;
@@ -393,7 +395,7 @@ fn show_title_bar(ctx: &egui::Context, app: &mut FacitApp) {
         }
     };
 
-    egui::TopBottomPanel::top("custom_title_bar")
+    let response = egui::TopBottomPanel::top("custom_title_bar")
         .exact_height(TITLE_HEIGHT)
         .show_separator_line(false)
         .frame(
@@ -534,14 +536,22 @@ fn show_title_bar(ctx: &egui::Context, app: &mut FacitApp) {
                     }
                 });
             });
-
-            let separator_rect = egui::Rect::from_min_max(
-                egui::pos2(title_rect.left(), title_rect.bottom() - 1.0),
-                egui::pos2(title_rect.right(), title_rect.bottom()),
-            );
-            ui.painter()
-                .rect_filled(separator_rect, 0.0, Color32::from_rgb(39, 47, 60));
         });
+
+    response.response.rect.bottom()
+}
+
+fn paint_title_bar_separator(ctx: &egui::Context, bottom: f32) {
+    let screen = ctx.screen_rect();
+    let separator = egui::Rect::from_min_max(
+        egui::pos2(screen.left(), bottom - 1.0),
+        egui::pos2(screen.right(), bottom),
+    );
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("title_bar_separator"),
+    ))
+    .rect_filled(separator, 0.0, Color32::from_rgb(39, 47, 60));
 }
 
 fn bottom_window_corners(ctx: &egui::Context) -> egui::CornerRadius {
