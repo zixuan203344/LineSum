@@ -19,7 +19,7 @@ It is built with Rust and [egui](https://github.com/emilk/egui). There is no Ele
 - Click any result to copy it without visual thousands separators
 - Configurable display precision from 0–8 decimal places
 - Portable autosave to `facit.txt` beside the executable
-- Native borderless Windows interface with no console window
+- Native borderless interface
 
 ## Example
 
