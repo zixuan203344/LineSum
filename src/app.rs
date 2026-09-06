@@ -743,9 +743,9 @@ fn highlight(text: &str) -> LayoutJob {
                     i += code[i..].chars().next().unwrap().len_utf8();
                 }
                 (i, Color32::from_rgb(210, 216, 227))
-            } else if ch.is_ascii_digit() || ch == '.' {
+            } else if ch.is_ascii_digit() || matches!(ch, '.' | ',') {
                 i += 1;
-                while i < code.len() && matches!(code.as_bytes()[i], b'0'..=b'9' | b'.') {
+                while i < code.len() && matches!(code.as_bytes()[i], b'0'..=b'9' | b'.' | b',') {
                     i += 1;
                 }
                 (i, Color32::from_rgb(229, 187, 120))

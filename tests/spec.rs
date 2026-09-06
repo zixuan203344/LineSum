@@ -490,6 +490,16 @@ fn invalid_number_error() {
 }
 
 #[test]
+fn repeated_comma_decimal_point_is_invalid() {
+    assert_eq!(error("1,2,3"), "Invalid number");
+}
+
+#[test]
+fn mixed_decimal_points_in_one_number_are_invalid() {
+    assert_eq!(error("1,2.3"), "Invalid number");
+}
+
+#[test]
 fn incomplete_expression_error() {
     assert_eq!(error("2 +"), "Incomplete expression");
 }
@@ -626,6 +636,21 @@ fn huge_integer_multiplication_is_exact() {
 #[test]
 fn decimal_addition_has_no_binary_float_error() {
     assert_eq!(format_value(value("0.1 + 0.2"), 8), "0.3");
+}
+
+#[test]
+fn comma_decimal_addition_is_exact() {
+    assert_eq!(format_value(value("0,1 + 0,2"), 8), "0.3");
+}
+
+#[test]
+fn comma_and_period_decimals_can_be_mixed() {
+    assert_eq!(format_value(value("1,5 + 2.25"), 8), "3.75");
+}
+
+#[test]
+fn comma_decimals_work_with_units() {
+    assert_eq!(format_value(value("1,5 km as m"), 2), "1 500 m");
 }
 
 #[test]

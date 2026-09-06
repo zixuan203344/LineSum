@@ -146,7 +146,11 @@ pub enum Number {
 
 impl Number {
     fn parse_decimal(source: &str) -> Result<Self, String> {
-        let (whole, fractional) = source.split_once('.').unwrap_or((source, ""));
+        let normalized = source.replace(',', ".");
+        if normalized.matches('.').count() > 1 {
+            return Err("Invalid number".into());
+        }
+        let (whole, fractional) = normalized.split_once('.').unwrap_or((&normalized, ""));
         if whole.is_empty() && fractional.is_empty() {
             return Err("Invalid number".into());
         }
@@ -541,16 +545,18 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
                 i += 1;
                 Token::Unit(Unit::parse(&s).unwrap(), s)
             }
-            c if c.is_ascii_digit() || c == '.' => {
+            c if c.is_ascii_digit() || matches!(c, '.' | ',') => {
                 let start = i;
-                let mut dots = 0;
-                while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.') {
-                    if chars[i] == '.' {
-                        dots += 1;
+                let mut decimal_points = 0;
+                while i < chars.len()
+                    && (chars[i].is_ascii_digit() || matches!(chars[i], '.' | ','))
+                {
+                    if matches!(chars[i], '.' | ',') {
+                        decimal_points += 1;
                     }
                     i += 1;
                 }
-                if dots > 1 {
+                if decimal_points > 1 {
                     return Err("Invalid number".into());
                 }
                 let s: String = chars[start..i].iter().collect();
