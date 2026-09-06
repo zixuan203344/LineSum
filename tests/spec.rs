@@ -51,6 +51,63 @@ fn multiplication_precedes_addition() {
 }
 
 #[test]
+fn magnitude_suffixes_apply_exact_scalars() {
+    for (source, expected) in [
+        ("10k", "10000"),
+        ("10M", "10000000"),
+        ("10B", "10000000000"),
+        ("10T", "10000000000000"),
+    ] {
+        assert_eq!(
+            remove_thousands_separators(&format_value(value(source), 0)),
+            expected
+        );
+    }
+}
+
+#[test]
+fn magnitude_suffixes_work_in_expressions() {
+    assert_eq!(
+        remove_thousands_separators(&format_value(value("2M + 500k"), 0)),
+        "2500000"
+    );
+}
+
+#[test]
+fn magnitude_suffixes_accept_decimal_comma() {
+    assert_eq!(
+        remove_thousands_separators(&format_value(value("1,5M"), 0)),
+        "1500000"
+    );
+}
+
+#[test]
+fn magnitude_suffixes_preserve_units() {
+    assert_eq!(format_value(value("2M km"), 0), "2 000 000 km");
+}
+
+#[test]
+fn magnitude_suffixes_work_after_currency_prefix() {
+    assert_eq!(format_value(value("$1.5M"), 0), "$1 500 000");
+}
+
+#[test]
+fn magnitude_suffixes_are_case_sensitive() {
+    assert_eq!(format_value(value("10m"), 0), "10 m");
+    for source in ["10K", "10b", "10t"] {
+        assert_eq!(error(source), "Unexpected token");
+    }
+}
+
+#[test]
+fn magnitude_suffixes_preserve_arbitrary_precision() {
+    assert_eq!(
+        remove_thousands_separators(&format_value(value("12345678901234567890T"), 0)),
+        "12345678901234567890000000000000"
+    );
+}
+
+#[test]
 fn parentheses_override_precedence() {
     assert_eq!(value("(2 + 3) * 4").amount, 20.0);
 }

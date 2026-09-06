@@ -777,6 +777,8 @@ fn highlight(text: &str) -> LayoutJob {
                 let word = &code[start..i];
                 let color = if matches!(word, "as" | "ans" | "prev") {
                     Color32::from_rgb(190, 143, 247)
+                } else if matches!(word, "k" | "M" | "B" | "T") {
+                    Color32::from_rgb(229, 187, 120)
                 } else if Unit::parse(word).is_some() {
                     Color32::from_rgb(126, 201, 166)
                 } else {

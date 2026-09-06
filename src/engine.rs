@@ -490,6 +490,7 @@ fn group_thousands(number: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 enum Token {
     Number(Number),
+    Magnitude(u64),
     Ident(String),
     Unit(Unit, String),
     Plus,
@@ -584,6 +585,8 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
                 let s: String = chars[start..i].iter().collect();
                 if s == "as" {
                     Token::As
+                } else if let Some(factor) = magnitude_factor(&s) {
+                    Token::Magnitude(factor)
                 } else if let Some(unit) = Unit::parse(&s) {
                     Token::Unit(unit, s)
                 } else {
@@ -595,6 +598,16 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
         out.push(token);
     }
     Ok(out)
+}
+
+fn magnitude_factor(suffix: &str) -> Option<u64> {
+    Some(match suffix {
+        "k" => 1_000,
+        "M" => 1_000_000,
+        "B" => 1_000_000_000,
+        "T" => 1_000_000_000_000,
+        _ => return None,
+    })
 }
 
 struct Parser<'a> {
@@ -704,6 +717,12 @@ impl Parser<'_> {
             (None, Some(_)) => return Err("Expected a value".into()),
             (None, None) => return Err("Incomplete expression".into()),
         };
+        if let Some(Token::Magnitude(factor)) = self.peek().cloned() {
+            self.pos += 1;
+            value.amount = value
+                .amount
+                .scaled(BigRational::from_integer(BigInt::from(factor)));
+        }
         if value.unit.is_none()
             && let Some(Token::Unit(unit, _)) = self.peek().cloned()
         {

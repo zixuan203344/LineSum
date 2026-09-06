@@ -13,6 +13,7 @@ It is built with Rust and [egui](https://github.com/emilk/egui). There is no Ele
 - `ans` and `prev` references to the preceding successful result
 - Exact arbitrary-precision rational arithmetic—no floating-point surprises
 - Both periods and commas are accepted as decimal points
+- Compact number suffixes: `k` for thousand, `M` for million, `B` for billion, and `T` for trillion
 - Currency, time, distance, weight, and speed quantities
 - Explicit conversions such as `5 km as m`
 - Derived calculations such as distance divided by time
@@ -87,7 +88,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The current suite contains 112 tests covering the expression grammar, variables, exact arithmetic, formatting, error handling, units, conversions, and derived operations.
+The current suite contains 119 tests covering the expression grammar, variables, exact arithmetic, formatting, error handling, units, conversions, and derived operations.
 
 ## License
 
