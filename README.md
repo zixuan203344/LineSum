@@ -9,6 +9,7 @@ It is built with Rust and [egui](https://github.com/emilk/egui). There is no Ele
 ## Highlights
 
 - Live, line-by-line calculations with normal arithmetic precedence
+- Exponentiation with `^` and square roots with `sqrt(...)`
 - Variables and automatic downstream reevaluation
 - `ans` and `prev` references to the preceding successful result
 - Exact arbitrary-precision rational arithmetic—no floating-point surprises
@@ -43,6 +44,8 @@ speed as m/s
 452345234523452345235634564353
 0.1 + 0.2
 1 / 3 * 3
+2^31
+sqrt(2)
 ```
 
 ## Supported units
@@ -88,7 +91,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-The current suite contains 119 tests covering the expression grammar, variables, exact arithmetic, formatting, error handling, units, conversions, and derived operations.
+The current suite contains 137 tests covering the expression grammar, variables, exact arithmetic, powers, square roots, formatting, error handling, units, conversions, and derived operations.
 
 ## License
 

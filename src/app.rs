@@ -775,7 +775,7 @@ fn highlight(text: &str) -> LayoutJob {
                     }
                 }
                 let word = &code[start..i];
-                let color = if matches!(word, "as" | "ans" | "prev") {
+                let color = if matches!(word, "as" | "ans" | "prev" | "sqrt") {
                     Color32::from_rgb(190, 143, 247)
                 } else if matches!(word, "k" | "M" | "B" | "T") {
                     Color32::from_rgb(229, 187, 120)
@@ -787,7 +787,7 @@ fn highlight(text: &str) -> LayoutJob {
                 (i, color)
             } else {
                 i += ch.len_utf8();
-                let color = if "+-*/=".contains(ch) {
+                let color = if "+-*/^=".contains(ch) {
                     Color32::from_rgb(225, 126, 171)
                 } else if "()".contains(ch) {
                     Color32::from_rgb(137, 180, 250)

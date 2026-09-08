@@ -497,10 +497,12 @@ enum Token {
     Minus,
     Star,
     Slash,
+    Caret,
     LParen,
     RParen,
     Eq,
     As,
+    Sqrt,
 }
 
 fn lex(input: &str) -> Result<Vec<Token>, String> {
@@ -528,6 +530,10 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
             '/' => {
                 i += 1;
                 Token::Slash
+            }
+            '^' => {
+                i += 1;
+                Token::Caret
             }
             '(' => {
                 i += 1;
@@ -585,6 +591,8 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
                 let s: String = chars[start..i].iter().collect();
                 if s == "as" {
                     Token::As
+                } else if s == "sqrt" {
+                    Token::Sqrt
                 } else if let Some(factor) = magnitude_factor(&s) {
                     Token::Magnitude(factor)
                 } else if let Some(unit) = Unit::parse(&s) {
@@ -681,7 +689,18 @@ impl Parser<'_> {
             v.amount = -v.amount;
             return Ok(v);
         }
-        self.primary()
+        self.power()
+    }
+
+    fn power(&mut self) -> Result<Value, String> {
+        let base = self.primary()?;
+        if self.take(|t| matches!(t, Token::Caret)) {
+            // Parsing the exponent as a unary expression makes powers
+            // right-associative and permits a signed exponent: 2^-3.
+            power(base, self.unary()?)
+        } else {
+            Ok(base)
+        }
     }
 
     fn primary(&mut self) -> Result<Value, String> {
@@ -697,6 +716,19 @@ impl Parser<'_> {
             },
             (Some(_), _) => return Err("Missing value after currency symbol".into()),
             (None, Some(Token::Number(n))) => Value::scalar(n),
+            (None, Some(Token::Sqrt)) => {
+                if !self.take(|t| matches!(t, Token::LParen)) {
+                    return Err("Expected '(' after sqrt".into());
+                }
+                if matches!(self.peek(), Some(Token::RParen)) {
+                    return Err("Missing value inside sqrt".into());
+                }
+                let v = self.expr()?;
+                if !self.take(|t| matches!(t, Token::RParen)) {
+                    return Err("Missing closing parenthesis".into());
+                }
+                square_root(v)?
+            }
             (None, Some(Token::Ident(name))) => self
                 .vars
                 .get(&name)
@@ -748,6 +780,72 @@ impl Parser<'_> {
             false
         }
     }
+}
+
+const MAX_EXPONENT: i32 = 10_000;
+const SQRT_DECIMAL_PLACES: u32 = 32;
+
+fn power(base: Value, exponent: Value) -> Result<Value, String> {
+    if base.unit.is_some() || exponent.unit.is_some() {
+        return Err("Powers require unitless values".into());
+    }
+    let exponent = match exponent.amount {
+        Number::Finite(value) if value.denom().is_one() => value
+            .numer()
+            .to_i32()
+            .filter(|value| (-MAX_EXPONENT..=MAX_EXPONENT).contains(value))
+            .ok_or_else(|| "Exponent is too large".to_owned())?,
+        Number::Finite(_) => return Err("Exponent must be an integer".into()),
+        _ => return Err("Exponent must be a finite integer".into()),
+    };
+
+    let amount = match base.amount {
+        Number::Finite(value) if value.is_zero() && exponent < 0 => Number::PositiveInfinity,
+        Number::Finite(value) => Number::Finite(value.pow(exponent)),
+        Number::PositiveInfinity if exponent == 0 => Number::Finite(BigRational::one()),
+        Number::PositiveInfinity if exponent > 0 => Number::PositiveInfinity,
+        Number::PositiveInfinity => Number::zero(),
+        Number::NegativeInfinity if exponent == 0 => Number::Finite(BigRational::one()),
+        Number::NegativeInfinity if exponent < 0 => Number::zero(),
+        Number::NegativeInfinity if exponent % 2 == 0 => Number::PositiveInfinity,
+        Number::NegativeInfinity => Number::NegativeInfinity,
+        Number::NaN => Number::NaN,
+    };
+    Ok(Value::scalar(amount))
+}
+
+fn square_root(value: Value) -> Result<Value, String> {
+    if value.unit.is_some() {
+        return Err("Square root requires a unitless value".into());
+    }
+    let amount = match value.amount {
+        Number::Finite(value) if value.is_negative() => {
+            return Err("Square root is undefined for negative values".into());
+        }
+        Number::Finite(value) => {
+            let numerator = value.numer().clone();
+            let denominator = value.denom().clone();
+            let numerator_root = numerator.sqrt();
+            let denominator_root = denominator.sqrt();
+            if &numerator_root * &numerator_root == numerator
+                && &denominator_root * &denominator_root == denominator
+            {
+                Number::Finite(BigRational::new(numerator_root, denominator_root))
+            } else {
+                // Irrational results are retained as a high-precision decimal
+                // rational, leaving ample headroom above the UI's 8 dp limit.
+                let scale = BigInt::from(10_u8).pow(SQRT_DECIMAL_PLACES);
+                let scaled = numerator * &scale * &scale / denominator;
+                Number::Finite(BigRational::new(scaled.sqrt(), scale))
+            }
+        }
+        Number::PositiveInfinity => Number::PositiveInfinity,
+        Number::NegativeInfinity => {
+            return Err("Square root is undefined for negative values".into());
+        }
+        Number::NaN => Number::NaN,
+    };
+    Ok(Value::scalar(amount))
 }
 
 fn arithmetic(a: Value, b: Value, op: char) -> Result<Value, String> {

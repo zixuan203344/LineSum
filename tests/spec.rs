@@ -123,6 +123,100 @@ fn unary_plus() {
 }
 
 #[test]
+fn integer_power() {
+    assert_eq!(value("2^31").amount, 2_147_483_648.0);
+}
+
+#[test]
+fn power_is_right_associative() {
+    assert_eq!(value("2^3^2").amount, 512.0);
+}
+
+#[test]
+fn power_precedes_multiplication() {
+    assert_eq!(value("2 * 3^2").amount, 18.0);
+}
+
+#[test]
+fn power_precedes_unary_minus() {
+    assert_eq!(value("-2^2").amount, -4.0);
+}
+
+#[test]
+fn parentheses_allow_a_negative_power_base() {
+    assert_eq!(value("(-2)^2").amount, 4.0);
+}
+
+#[test]
+fn negative_power_is_exact() {
+    assert_eq!(format_value(value("2^-3"), 8), "0.125");
+}
+
+#[test]
+fn zero_power_is_one() {
+    assert_eq!(value("123456789^0").amount, 1.0);
+}
+
+#[test]
+fn fractional_power_is_rejected() {
+    assert_eq!(error("2^0.5"), "Exponent must be an integer");
+}
+
+#[test]
+fn excessive_power_is_rejected() {
+    assert_eq!(error("2^10001"), "Exponent is too large");
+}
+
+#[test]
+fn unit_bearing_power_is_rejected() {
+    assert_eq!(error("(2 km)^2"), "Powers require unitless values");
+}
+
+#[test]
+fn square_root_of_perfect_square_is_exact() {
+    assert_eq!(value("sqrt(81)").amount, 9.0);
+}
+
+#[test]
+fn square_root_of_rational_square_is_exact() {
+    assert_eq!(format_value(value("sqrt(9 / 16)"), 8), "0.75");
+}
+
+#[test]
+fn irrational_square_root_is_high_precision() {
+    assert_eq!(format_value(value("sqrt(2)"), 8), "1.41421356");
+}
+
+#[test]
+fn square_root_accepts_expressions() {
+    assert_eq!(value("sqrt(2^10)").amount, 32.0);
+}
+
+#[test]
+fn square_root_accepts_decimal_comma() {
+    assert_eq!(format_value(value("sqrt(2,25)"), 8), "1.5");
+}
+
+#[test]
+fn negative_square_root_is_rejected() {
+    assert_eq!(
+        error("sqrt(-1)"),
+        "Square root is undefined for negative values"
+    );
+}
+
+#[test]
+fn unit_bearing_square_root_is_rejected() {
+    assert_eq!(error("sqrt(4 km)"), "Square root requires a unitless value");
+}
+
+#[test]
+fn square_root_requires_parentheses_and_a_value() {
+    assert_eq!(error("sqrt 9"), "Expected '(' after sqrt");
+    assert_eq!(error("sqrt()"), "Missing value inside sqrt");
+}
+
+#[test]
 fn nested_parentheses() {
     assert_eq!(value("((2 + 3) * (8 - 6))").amount, 10.0);
 }
