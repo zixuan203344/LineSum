@@ -125,6 +125,12 @@ fn aggregate(name: &str, args: Vec<Value>) -> Result<Value, String> {
             u
         }
     });
+    if name == "sum" && unit.is_some_and(|u| u.family() == crate::engine::Family::Temperature) {
+        // Use the same interval rules as ordinary addition and document totals.
+        let mut values = args.into_iter();
+        let first = values.next().ok_or("至少需要一个参数")?;
+        return values.try_fold(first, |a, b| crate::engine::arithmetic(a, b, '+'));
+    }
     let mut values = args.into_iter().map(|value| {
         finite(if let Some(target) = unit {
             value

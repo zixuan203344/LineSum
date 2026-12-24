@@ -10,6 +10,7 @@ pub enum Family {
     Speed,
     Area,
     Volume,
+    Temperature,
 }
 
 // Keep parsing, display, completion and the exact conversion factor in sync.
@@ -92,6 +93,12 @@ units! {
     YiYuan(Currency, 100_000_000/1) = "亿元" ["CNY100M"] | "cny100m";
     Jiao(Currency, 1/10) = "角" ["jiao"] | "毛";
     Fen(Currency, 1/100) = "分" ["fen"] | "分钱";
+
+    // Temperature factors describe *intervals* in kelvins. Absolute readings
+    // also require the corresponding zero point; see Unit::absolute_zero.
+    Celsius(Temperature, 1/1) = "°C" => "摄氏度" | "℃" | "°c" | "摄氏" | "degC" | "degc" | "celsius" | "centigrade" | "degree celsius" | "degrees celsius";
+    Fahrenheit(Temperature, 5/9) = "°F" => "华氏度" | "℉" | "°f" | "华氏" | "degF" | "degf" | "fahrenheit" | "degree fahrenheit" | "degrees fahrenheit";
+    Kelvin(Temperature, 1/1) = "K" => "开尔文" | "K" | "开氏度" | "开尔文度" | "kelvin" | "kelvins";
 
     // Fixed durations in seconds; a month retains Facit's 30-day convention.
     Year(Time, 31_536_000/1) = "years" => "年" ["yr"] | "year" | "yrs";
@@ -204,6 +211,13 @@ impl Unit {
             YiYuan => &[("yiyuan", "yy")],
             Jiao => &[("jiao", "j"), ("mao", "m")],
             Fen => &[("fen", "f"), ("fenqian", "fq")],
+            Celsius => &[("sheshidu", "ssd"), ("sheshi", "ss")],
+            Fahrenheit => &[("huashidu", "hsd"), ("huashi", "hs")],
+            Kelvin => &[
+                ("kaierwen", "kew"),
+                ("kaishidu", "ksd"),
+                ("kaierwendu", "kewd"),
+            ],
             Year => &[("nian", "n")],
             Month => &[("yue", "y"), ("geyue", "gy")],
             Week => &[("zhou", "z"), ("xingqi", "xq")],
@@ -334,6 +348,7 @@ impl Unit {
         match self.family() {
             Family::Currency if !self.is_cny() => &[],
             Family::Currency => &[Yuan, WanYuan, YiYuan, QianYuan, Jiao, Fen],
+            Family::Temperature => &[Celsius, Fahrenheit, Kelvin],
             Family::Time => &[Hour, Minute, Second, Day, Millisecond, Week, Month, Year],
             Family::Distance => &[
                 Meter,
@@ -376,6 +391,17 @@ impl Unit {
         )
     }
 
+    /// Absolute zero in the indicated scale (exact, never rounded).
+    pub(crate) fn absolute_zero(self) -> BigRational {
+        let hundredths: i32 = match self {
+            Self::Celsius => -27_315,
+            Self::Fahrenheit => -45_967,
+            Self::Kelvin => 0,
+            _ => unreachable!("absolute zero applies only to temperatures"),
+        };
+        BigRational::new(hundredths.into(), 100.into())
+    }
+
     /// Implicit unit for a bare number added to this quantity.
     pub fn base_unit(self) -> Self {
         match self.family() {
@@ -387,6 +413,7 @@ impl Unit {
             Family::Speed => Self::Mps,
             Family::Area => Self::SquareMeter,
             Family::Volume => Self::CubicMeter,
+            Family::Temperature => Self::Kelvin,
         }
     }
 
@@ -412,7 +439,7 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn bare_addends_match_explicit_base_quantities_for_every_unit() {
+    fn bare_addends_match_explicit_base_quantities_for_linear_units() {
         let evaluate = |input: &str| match evaluate_document(input).pop().unwrap() {
             LineResult::Value(value) => value,
             result => panic!("{input}: {result:?}"),
@@ -421,6 +448,10 @@ mod tests {
             let base = unit.base_unit();
             assert!(unit.compatible(base), "{unit:?}");
             assert!(base.factor().is_one(), "{unit:?}");
+            // Temperature *intervals* are distinct from absolute readings.
+            if base == Unit::Kelvin {
+                continue;
+            }
             let quantity = format!("3 {}", unit.symbol());
             let plain = format!("2 {}", base.symbol());
             let target = if unit.is_cny() { Unit::Yuan } else { unit };

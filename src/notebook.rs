@@ -434,6 +434,14 @@ impl Notebook {
                 && matches!(value.amount, Number::Finite(_))
                 && value.unit.is_none_or(|u| u.compatible(to) && u != to)
             {
+                // A bare number can be invalid in the selected source scale
+                // (e.g. -300 °C). Leave the line and its binding unchanged.
+                let mut quantity = value.clone();
+                quantity.unit.get_or_insert(from);
+                let Ok(converted) = quantity.convert(to) else {
+                    text.push_str(source);
+                    continue;
+                };
                 let (code, comment) = source.split_at(comment_at(source));
                 let head = code.trim_end();
                 text.push_str(head);
@@ -443,7 +451,6 @@ impl Notebook {
                 if value.unit.is_none() {
                     text.push_str(from.label_zh());
                     text.push('=');
-                    value.unit = Some(from);
                 }
                 text.push_str(&format!("转 {} [{}]", to.label_zh(), to.label_zh()));
                 if !comment.is_empty() && head == code {
@@ -451,7 +458,7 @@ impl Notebook {
                 }
                 text.push_str(&source[head.len()..]);
                 // Keep the original amount (not its rounded text) in scope.
-                *value = value.clone().convert(to).expect("units checked above");
+                *value = converted;
                 current.apply(&mut vars);
                 count += 1;
             } else {
@@ -491,6 +498,17 @@ pub fn literal(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_bare_temperature_is_not_appended_or_applied() {
+        let notes = book("-300\n0\n-273.15");
+        let (converted, changed) = notes.convert(0..3, Unit::Celsius, Unit::Kelvin);
+        assert_eq!(changed, 2);
+        let result = book(&converted);
+        assert_eq!(result.rows[0].source, "-300");
+        assert_eq!(result.rows[1].value(), Some(&value("273.15 K")));
+        assert_eq!(result.rows[2].value(), Some(&value("0 K")));
+    }
 
     #[test]
     fn batch_conversion_follows_variable_units() {

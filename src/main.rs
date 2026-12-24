@@ -4,6 +4,11 @@ use eframe::egui;
 use linesum::{DISPLAY_NAME, app::NotebookApp};
 
 fn main() -> eframe::Result<()> {
+    // Overlap the CJK font read with native window / graphics initialization.
+    // If the worker cannot start, the UI uses the same lazy initializer.
+    let _ = std::thread::Builder::new()
+        .name("startup-fonts".into())
+        .spawn(linesum::app::preload_fonts);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(DISPLAY_NAME)

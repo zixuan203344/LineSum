@@ -326,7 +326,16 @@ impl NotebookApp {
                     }
                 }
             }
+            PreviewTotal => {
+                self.book.calculate(p);
+                self.sum_preview = Some(
+                    self.book
+                        .sum()
+                        .map(|value| self.settings.radix.format(&value, p, None)),
+                );
+            }
             Total => {
+                self.sum_preview = None;
                 self.book.calculate(p);
                 match self.book.sum() {
                     Ok(v) => {

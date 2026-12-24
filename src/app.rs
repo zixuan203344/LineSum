@@ -44,12 +44,14 @@ pub(crate) struct Settings {
     live: bool,
     carry: bool,
     spacing: bool,
+    wrap_expressions: bool,
     grouping: bool,
     smart_paste: bool,
     autocomplete: bool,
     history_open: bool,
     pub(crate) pin: bool,
     close_minimizes: bool,
+    silent_start: bool,
     update_on_start: bool,
     opacity: u8,
     pub(crate) appearance: Appearance,
@@ -66,12 +68,14 @@ impl Default for Settings {
             live: true,
             carry: false,
             spacing: false,
+            wrap_expressions: false,
             grouping: false,
             smart_paste: true,
             autocomplete: true,
             history_open: false,
             pin: false,
             close_minimizes: false,
+            silent_start: false,
             update_on_start: false,
             opacity: 100,
             appearance: Appearance::default(),
@@ -97,6 +101,7 @@ struct LegacyState {
 pub(crate) enum Command {
     Import,
     Export,
+    PreviewTotal,
     Total,
     Money,
     Units,
@@ -135,6 +140,7 @@ pub struct NotebookApp {
     startup: crate::startup::Startup,
     updater: crate::update::Updater,
     show_units: bool,
+    sum_preview: Option<Result<String, String>>,
     conversion: (Unit, Unit),
     show_functions: bool,
     function_filter: String,
@@ -155,6 +161,7 @@ pub struct NotebookApp {
     reveal_candidate: bool,
     preview: Option<String>,
     galley: Option<Arc<egui::Galley>>,
+    wrapped_lines: view::WrappedLines,
     formulas: crate::tex::Formulas,
     groups: groups::Groups,
     search: search::Search,
@@ -193,6 +200,7 @@ impl NotebookApp {
             startup: Default::default(),
             updater: Default::default(),
             show_units: false,
+            sum_preview: None,
             conversion: (Unit::Yuan, Unit::WanYuan),
             show_functions: false,
             function_filter: String::new(),
@@ -211,6 +219,7 @@ impl NotebookApp {
             reveal_candidate: false,
             preview: None,
             galley: None,
+            wrapped_lines: Default::default(),
             formulas: Default::default(),
             groups: Default::default(),
             search: Default::default(),
@@ -228,6 +237,10 @@ impl NotebookApp {
         settings.precision = settings.precision.min(8);
         settings.opacity = settings.opacity.clamp(45, 100);
         let mut app = Self::load_files(cc.storage, settings);
+        #[cfg(windows)]
+        if app.settings.silent_start {
+            app.desktop.request_silent_start();
+        }
         if app.settings.update_on_start {
             app.updater.schedule(&cc.egui_ctx);
         }
@@ -256,6 +269,7 @@ impl NotebookApp {
 
     fn changed(&mut self, ctx: &egui::Context) -> bool {
         self.hover = None;
+        self.sum_preview = None;
         self.preview = None;
         self.candidates.clear();
         let Some(edited) = self.book.edit_range(&self.document) else {
@@ -464,6 +478,7 @@ impl eframe::App for NotebookApp {
             self.settings.radix,
             self.settings.precision,
         );
+        self.dismiss_tool(ctx);
         self.toolbar(ctx);
         if mode
             != (
@@ -473,6 +488,7 @@ impl eframe::App for NotebookApp {
             )
         {
             self.search.invalidate();
+            self.sum_preview = None;
         }
         self.book.configure(
             self.settings.angle,
@@ -500,10 +516,10 @@ impl eframe::App for NotebookApp {
             self.book.calculate(self.settings.precision);
         }
         self.footer(ctx);
-        self.files_panel(ctx);
         if self.settings.history_open {
             self.history_panel(ctx);
         }
+        self.files_panel(ctx);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -556,30 +572,27 @@ fn configure_style(ctx: &egui::Context) {
     configure_fonts_and_style(ctx, &Default::default());
 }
 
-fn configure_fonts_and_style(ctx: &egui::Context, choices: &crate::typefaces::Choices) {
-    // Register only one CJK fallback. egui rasterizes glyphs on demand.
-    let windir = std::env::var_os("WINDIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| "C:/Windows".into());
-    let fonts = windir.join("Fonts");
-    let paths = [
-        fonts.join("msyh.ttc"),
-        fonts.join("simhei.ttf"),
-        fonts.join("simsun.ttc"),
-        "/System/Library/Fonts/PingFang.ttc".into(),
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".into(),
-        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".into(),
-    ];
+/// May run concurrently with native setup. No context, user settings or
+/// system font catalogue is needed to prepare the default faces.
+pub fn preload_fonts() {
+    base_fonts();
+}
+
+fn base_fonts() -> &'static egui::FontDefinitions {
+    static BASE: std::sync::OnceLock<egui::FontDefinitions> = std::sync::OnceLock::new();
+    BASE.get_or_init(load_base_fonts)
+}
+
+fn load_base_fonts() -> egui::FontDefinitions {
     let mut defs = egui::FontDefinitions::default();
-    if let Some((path, bytes)) = paths
-        .iter()
-        .find_map(|path| std::fs::read(path).ok().map(|b| (path, b)))
-    {
+    if let Some((path, bytes)) = crate::font_list::cjk_fallback() {
+        let mut cjk = egui::FontData::from_static(bytes);
         // At the same point size, Hack's digits sit about 1/16 em above
         // the ink center of Microsoft YaHei. Use a visual-only adjustment:
         // retain the Latin baseline, fixed advances and caret metrics.
-        let mut cjk = egui::FontData::from_owned(bytes);
-        if path.ends_with("msyh.ttc")
+        if path
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("msyh.ttc"))
             && let Some(latin) = defs.font_data.get_mut("Hack")
         {
             Arc::make_mut(latin).tweak.y_offset_factor = 0.0375;
@@ -590,7 +603,17 @@ fn configure_fonts_and_style(ctx: &egui::Context, choices: &crate::typefaces::Ch
             defs.families.entry(family).or_default().push("cjk".into());
         }
     }
+    defs
+}
+
+fn configure_fonts_and_style(ctx: &egui::Context, choices: &crate::typefaces::Choices) {
+    // FontData is Arc-backed: copy only the small maps before applying the
+    // user's overrides, leaving the reusable base faces untouched.
+    let mut defs = base_fonts().clone();
     choices.install(&mut defs);
+    // Rasterize visible glyphs on demand, not every common character at
+    // every UI text size before the first frame.
+    ctx.options_mut(|options| options.preload_font_glyphs = false);
     ctx.set_fonts(defs);
     ctx.style_mut(|s| {
         s.spacing.button_padding = egui::vec2(8., 4.);
@@ -600,4 +623,21 @@ fn configure_fonts_and_style(ctx: &egui::Context, choices: &crate::typefaces::Ch
             s.text_styles.insert(style, FontId::proportional(14.));
         }
     });
+}
+
+#[test]
+fn startup_fonts_share_bytes_but_not_per_context_overrides() {
+    let worker = std::thread::spawn(base_fonts);
+    let base = base_fonts();
+    let from_worker = worker.join().unwrap();
+    assert!(std::ptr::eq(base, from_worker));
+    let mut configured = base.clone();
+    for (name, face) in &base.font_data {
+        assert!(Arc::ptr_eq(face, &configured.font_data[name]));
+    }
+    if let Some(face) = base.font_data.get("cjk") {
+        assert!(matches!(face.font, std::borrow::Cow::Borrowed(_)));
+    }
+    configured.families.clear();
+    assert!(!base.families.is_empty());
 }

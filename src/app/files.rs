@@ -434,6 +434,7 @@ impl NotebookApp {
         self.ime_caret = None;
         self.peek = None;
         self.status = None;
+        self.sum_preview = None;
         self.constant_alert = None;
         egui::text_edit::TextEditState::default().store(ctx, editor_id());
         self.set_cursor(ctx, self.caret);

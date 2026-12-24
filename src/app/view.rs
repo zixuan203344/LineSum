@@ -1,6 +1,50 @@
 use super::*;
 use egui::{Align2, Rect, Sense, TextEdit, Ui, pos2, vec2};
 
+#[derive(Default)]
+pub(super) struct WrappedLines {
+    starts: Vec<usize>,
+}
+
+impl WrappedLines {
+    // One boundary per logical source line, plus a sentinel. The unwrapped
+    // editor needs no index, no allocation, and no extra scan.
+    fn rebuild(&mut self, galley: &egui::Galley) {
+        self.starts.clear();
+        if galley.job.wrap.max_width.is_finite() {
+            self.starts.push(0);
+            self.starts.extend(
+                galley
+                    .rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, row)| row.ends_with_newline.then_some(i + 1)),
+            );
+            self.starts.push(galley.rows.len());
+        }
+    }
+
+    pub(super) fn line(&self, visual: usize) -> usize {
+        if self.starts.is_empty() {
+            visual
+        } else {
+            self.starts
+                .partition_point(|&start| start <= visual)
+                .saturating_sub(1)
+        }
+    }
+
+    pub(super) fn range(&self, line: usize) -> Range<usize> {
+        if self.starts.is_empty() {
+            line..line + 1
+        } else {
+            self.starts[line]..self.starts[line + 1]
+        }
+    }
+}
+
+const WRAP_INDENT: f32 = 20.;
+
 // egui centers line boxes, but its explicit line_height adds leading only
 // below the glyphs. Split it evenly so input, results and both gutters share
 // an optical center. Only move glyph quads, not hit boxes or selection fills.
@@ -12,7 +56,20 @@ pub(super) fn notebook_layout(
 ) -> Arc<egui::Galley> {
     let scale = fonts.pixels_per_point();
     let mut galley = egui::epaint::text::layout(&mut fonts.lock().fonts, Arc::new(job));
+    let mut continuation = false;
     for row in &mut galley.rows {
+        if continuation {
+            // Shift glyph metrics as well as the mesh, so mouse hit tests,
+            // selections and caret motion use the same hanging indent.
+            let shift = vec2(WRAP_INDENT, 0.);
+            row.rect = row.rect.translate(shift);
+            for glyph in &mut row.glyphs {
+                glyph.pos += shift;
+            }
+            row.visuals.mesh.translate(shift);
+            galley.rect.max.x = galley.rect.max.x.max(row.rect.right());
+        }
+        continuation = !row.ends_with_newline;
         let visuals = &mut row.visuals;
         let vertices = &mut visuals.mesh.vertices[visuals.glyph_vertex_range.clone()];
         let glyphs = row.glyphs.iter_mut().filter(|g| !g.uv_rect.is_nothing());
@@ -91,7 +148,16 @@ impl NotebookApp {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                 let appearance = &self.settings.appearance;
                 let font_size = appearance.font_size();
+                let wrap = self.settings.wrap_expressions;
+                let text_width = (editor_width - 9.).floor();
+                let wrap_width = if wrap {
+                    text_width - WRAP_INDENT
+                } else {
+                    f32::INFINITY
+                };
                 let cache = &mut self.galley;
+                let wrapped = &mut self.wrapped_lines;
+                let overflow = !wrap && cache.as_ref().is_some_and(|g| g.size().x > text_width);
                 let groups = &self.groups;
                 let formulas = &mut self.formulas;
                 let focused = |ctx: &egui::Context| {
@@ -103,21 +169,36 @@ impl NotebookApp {
                 let locks = &self.book.locks;
                 let mut layout = |ui: &Ui, text: &str, _width: f32| {
                     if let Some(old) = cache.as_ref()
+                        && old.job.wrap.max_width == wrap_width
                         && old.text() == text
                     {
                         return old.clone();
                     }
                     let mut job =
                         appearance.highlight_rows(text, peek, locks, |n| groups.hidden(n));
+                    job.wrap.max_width = wrap_width;
                     formulas.prepare(ui, &mut job, appearance, edit_position, peek);
                     appearance.fonts.style_job(&mut job);
-                    let galley = ui.fonts(|f| notebook_layout(f, job));
+                    let mut galley = ui.fonts(|f| notebook_layout(f, job));
+                    if let Some(adjusted) = formulas.wrap_slots(&galley, true) {
+                        galley = ui.fonts(|f| notebook_layout(f, adjusted));
+                        formulas.wrap_slots(&galley, false);
+                    }
+                    wrapped.rebuild(&galley);
                     *cache = Some(galley.clone());
                     galley
                 };
-                let output = egui::ScrollArea::horizontal()
+                // Never show a bar for rounding differences between the outer
+                // frame and the text margin, or let it swallow vertical wheel input.
+                let mut scroll = egui::ScrollArea::horizontal()
                     .id_salt("editor_horizontal")
-                    .auto_shrink([false, false])
+                    .auto_shrink([false, false]);
+                if !overflow {
+                    scroll = scroll.horizontal_scroll_offset(0.).scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                    );
+                }
+                let output = scroll
                     .show(&mut child, |ui| {
                         let output = TextEdit::multiline(&mut self.document)
                             .id(editor_id())
@@ -125,8 +206,8 @@ impl NotebookApp {
                             .return_key(None)
                             .font(FontId::monospace(font_size))
                             .margin(egui::Margin::same(4))
-                            .desired_width(editor_width - 8.)
-                            .min_size(vec2(editor_width, height - 2.))
+                            .desired_width(text_width)
+                            .min_size(vec2(text_width + 8., height - 2.))
                             .frame(false)
                             .layouter(&mut layout)
                             .show(ui);
@@ -142,6 +223,9 @@ impl NotebookApp {
                     })
                     .inner;
                 let galley = &output.galley;
+                if !wrap && overflow != (galley.size().x > text_width) {
+                    ctx.request_repaint();
+                }
                 let h = output.response.rect.height().max(height);
                 ui.allocate_space(vec2(width, h));
                 let changed = output.response.changed();
@@ -272,11 +356,17 @@ impl NotebookApp {
                 let last = galley
                     .rows
                     .partition_point(|r| r.rect.top() + dy <= clip.bottom());
+                let first_line = self.wrapped_lines.line(first);
+                let end_line = if last > first {
+                    self.wrapped_lines.line(last - 1) + 1
+                } else {
+                    first_line
+                };
                 if self.formulas.paint(
                     &ui.painter_at(output.text_clip_rect),
                     galley,
                     output.galley_pos,
-                    first..last,
+                    first_line..end_line,
                     (focused(&ctx) || self.search.is_open() && !self.selection.is_empty())
                         .then_some(self.caret),
                 ) {
@@ -289,10 +379,9 @@ impl NotebookApp {
                 let mut shapes = Vec::new();
                 // Only allocate result widgets for visible rows. Use the actual
                 // text galley for alignment even on a fractional DPI monitor.
-                for (n, r) in galley.rows.iter().enumerate().skip(first) {
-                    if r.rect.top() + dy > clip.bottom() {
-                        break;
-                    }
+                for n in first_line..end_line {
+                    let visual = self.wrapped_lines.range(n);
+                    let r = &galley.rows[visual.start];
                     if self.groups.hidden(n) || r.rect.height() <= 0. {
                         continue;
                     }
@@ -303,7 +392,10 @@ impl NotebookApp {
                     let x = origin.x + gutter - 8.;
                     let full = Rect::from_min_max(
                         pos2(origin.x.max(clip.left()), r.rect.top() + dy),
-                        pos2(right.min(clip.right()), r.rect.bottom() + dy),
+                        pos2(
+                            right.min(clip.right()),
+                            galley.rows[visual.end - 1].rect.bottom() + dy,
+                        ),
                     );
                     self.settings.appearance.paint_rows(&mut shapes, full, n);
                     let header = crate::engine::is_separator(&row.source);
@@ -340,13 +432,27 @@ impl NotebookApp {
                                 ));
                                 break;
                             }
-                            shapes.push(highlight_rect(
-                                r,
-                                range,
-                                output.galley_pos,
-                                full.intersect(output.text_clip_rect),
-                                active,
-                            ));
+                            let mut start = 0;
+                            for part in &galley.rows[visual.clone()] {
+                                let end = start + part.glyphs.len();
+                                if range.start < end && range.end > start {
+                                    let mut bounds = full.intersect(output.text_clip_rect);
+                                    bounds.min.y = part.rect.top() + dy;
+                                    bounds.max.y = part.rect.bottom() + dy;
+                                    shapes.push(highlight_rect(
+                                        part,
+                                        range.start.saturating_sub(start)
+                                            ..range.end.min(end) - start,
+                                        output.galley_pos,
+                                        bounds,
+                                        active,
+                                    ));
+                                }
+                                if end >= range.end {
+                                    break;
+                                }
+                                start = end;
+                            }
                         }
                     }
                     let locked = self.book.locks.contains(&n);
@@ -531,6 +637,8 @@ impl NotebookApp {
             || self.show_settings && ctx.embed_viewports()
             || self.show_units
             || self.show_functions
+            || self.sum_preview.is_some()
+            || self.money.is_open()
             || !self.candidates.is_empty()
         {
             self.hover = None;

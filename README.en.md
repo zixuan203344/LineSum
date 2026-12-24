@@ -95,11 +95,13 @@ The **0.1.1-dev source build** adds an optional updater and consolidates **常�
 
 | Page | Controls |
 | --- | --- |
-| 启动与窗口 | Start at Windows sign-in, check for updates on startup, pin the window or enable edge hiding. Choose whether closing the window exits or minimizes it to the taskbar or system tray. |
+| 启动与窗口 | Start at Windows sign-in, launch silently to the tray (静默启动), check for updates on startup, pin the window or enable edge hiding. Silent launch applies to manual launches too. Click the tray icon to restore. The close button can separately exit or minimize to the taskbar or tray. |
 | 文件与保存 | Check or change the autosave path, show the file list, create a document or add files. |
 | 快捷键 | Review shortcuts and optionally register a Windows global hotkey (initially `F8`) to show or hide LineSum. |
 
 On Windows x64, **关于 → 检查更新** checks the latest stable GitHub release. Automatic checks are off by default. If enabled, they run in the background after startup. Review the notes and choose **下载并更新** to download and check the size and SHA-256 before replacing the executable. The previous version is kept as a backup. Exit and reopen LineSum to use the new version.
+
+In **输入与计算 → 自动格式**, turn on **自动换行** to wrap long expressions. Indented continuations keep the original line number and result, with no extra newlines in saved or copied text. Otherwise the horizontal scrollbar appears only when needed. History spans the full width. Press `Esc` to dismiss the sum preview, amount, conversion or function lookup window. Hover over a constant in function lookup to see its meaning and value, including `φ`, `sqrt2`, `ln2` and `ln10`.
 
 Under **外观** (Appearance):
 
@@ -124,6 +126,9 @@ Unit names and constants are reserved. Rename variables such as `hours` to `work
 | Volume | m³, L, mL, ft³, US liquid gallons |
 | Weight | kg, g, mg, lb/lbs and long-form names |
 | Speed | `km/h`, `km/hr`, `m/s`, `mph`, `kn`, `ft/s`, `km/s` |
+| Temperature (0.1.1-dev) | `℃`, `°C`, `℉`, `°F`, `K` (lowercase `k` still means a thousand) |
+
+In 0.1.1-dev, `100+10%` gives 110 and `100元×13%` gives 13 yuan. Successive percentage increases compound: `100+10%+5%` gives 115.5. Temperature conversions account for offsets: `32°F to °C` gives 0 °C and `100°C to K` gives 373.15 K. Subtracting two temperatures gives the difference in kelvins. Adding absolute temperatures or entering a temperature below absolute zero produces an error.
 
 In 0.1.1-dev, addition and subtraction interpret bare numbers in the matching base unit: metres, grams, seconds, metres per second, square metres, cubic metres or the relevant currency. For example, `1 km + 500` gives 1.5 km. In mixed CNY expressions the base and display unit is yuan: `11,000 + 60,000 + 200万元` gives 2,071,000 yuan. With explicit units the first unit determines the display. Statistics and document totals follow the same base-unit rules; document totals always normalize CNY to yuan. Incompatible sums, different currencies and unsupported compound units give errors rather than silently discarding units.
 

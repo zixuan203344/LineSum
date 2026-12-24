@@ -256,6 +256,20 @@ fn notebook_latency() {
         "1000 distinct inline fractions, tail edit median {:?}, p95 {:?}",
         math_edits[15], math_edits[28]
     );
+    t.app.settings.wrap_expressions = true;
+    t.run(vec![], Modifiers::NONE);
+    let mut wrapped_edits = Vec::new();
+    for _ in 0..24 {
+        let start = Instant::now();
+        t.text("3");
+        wrapped_edits.push(start.elapsed());
+        t.key(Key::Backspace, Modifiers::NONE);
+    }
+    wrapped_edits.sort_unstable();
+    eprintln!(
+        "1000 fractions with wrapping: median {:?}, p95 {:?}",
+        wrapped_edits[12], wrapped_edits[22]
+    );
 }
 
 #[test]
@@ -694,6 +708,134 @@ fn label_center(frame: &egui::FullOutput, label: &str) -> egui::Pos2 {
             _ => None,
         })
         .unwrap_or_else(|| panic!("missing label {label}"))
+}
+
+#[test]
+fn wrapped_math_and_temperature_paste_preserve_positions_and_raw_source() {
+    let mut t = UiTest::new("");
+    t.app.settings.wrap_expressions = true;
+    let source = format!(
+        "{}1 $\\frac{{123456789}}{{23456789}}$\n32°F转°C\n１００元×１３％",
+        "1+".repeat(23)
+    );
+    t.event(Event::Paste(source.clone()));
+    for _ in 0..4 {
+        t.run(vec![], Modifiers::NONE);
+    }
+    assert_eq!(t.app.document, editor::normalize(&source));
+    assert_eq!(t.app.formulas.rendered(), 1);
+    assert_eq!(t.app.book.rows[1].value().unwrap().amount, 0.);
+    assert_eq!(t.app.book.rows[2].labels, ["13 元"]);
+    let old_width = t.app.galley.as_ref().unwrap().job.wrap.max_width;
+    t.app.toggle_files(&t.ctx);
+    for _ in 0..3 {
+        t.run(vec![], Modifiers::NONE);
+    }
+    let galley = t.app.galley.as_ref().unwrap();
+    assert_ne!(galley.job.wrap.max_width, old_width);
+    assert_eq!(galley.text(), t.app.document);
+    assert_eq!(t.app.wrapped_lines.line(galley.rows.len() - 1), 2);
+}
+
+#[test]
+fn wrapping_keeps_one_pair_of_numbers_and_one_answer_per_expression() {
+    let first = "1+".repeat(140) + "1";
+    let src = format!("{first}\n[第二行] 20元×13%\n0℃转℉");
+    let mut t = UiTest::new(&src);
+    assert_eq!(t.app.galley.as_ref().unwrap().rows.len(), 3);
+    t.app.settings.wrap_expressions = true;
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let g = t.app.galley.as_ref().unwrap();
+    let rows = t.app.wrapped_lines.range(0);
+    assert!(rows.len() > 1);
+    for part in &g.rows[1..rows.end] {
+        assert!(part.rect.left() >= 15.);
+        assert!(part.rect.right() <= g.job.wrap.max_width + 21.);
+    }
+    assert_eq!(g.text(), src);
+    assert_eq!(t.app.book.rows[0].labels, ["141"]);
+    assert_eq!(t.app.book.rows[1].labels, ["2.6 元"]);
+    let answer = label_center(&frame, "141");
+    let second = label_center(&frame, "2.6 元");
+    assert!(second.y - answer.y >= g.rows[0].rect.height() * (rows.len() as f32 - 0.5));
+    for n in ["1", "2", "3"] {
+        assert_eq!(
+            frame
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, egui::Shape::Text(v) if v.galley.text() == n))
+                .count(),
+            2
+        );
+    }
+    let old = g.clone();
+    t.run(vec![], Modifiers::NONE);
+    assert!(Arc::ptr_eq(t.app.galley.as_ref().unwrap(), &old));
+    t.click(second);
+    assert_eq!(t.app.row(), 1);
+    t.app.set_cursor(&t.ctx, 80);
+    t.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(t.app.book.rows.len(), 4);
+    assert_eq!(t.app.book.rows[0].source.len(), 80);
+    t.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(t.app.document, src);
+    t.app.settings.wrap_expressions = false;
+    t.run(vec![], Modifiers::NONE);
+    assert_eq!(t.app.galley.as_ref().unwrap().rows.len(), 3);
+}
+
+#[test]
+fn escape_closes_the_active_tool_without_committing_a_preview() {
+    let mut t = UiTest::new("1元\n20元");
+    for tool in ["求和", "金额", "换算", "ƒx  函数速查"] {
+        let frame = t.frame(vec![], Modifiers::NONE);
+        t.click(label_center(&frame, tool));
+        assert!(
+            t.app.show_functions
+                || t.app.show_units
+                || t.app.sum_preview.is_some()
+                || t.app.money.is_open(),
+            "{tool}"
+        );
+        if tool == "求和" {
+            assert_eq!(t.app.sum_preview.as_ref().unwrap().as_deref(), Ok("21 元"));
+        }
+        t.key(Key::Escape, Modifiers::NONE);
+        assert!(
+            !t.app.show_functions
+                && !t.app.show_units
+                && t.app.sum_preview.is_none()
+                && !t.app.money.is_open(),
+            "{tool}"
+        );
+        assert_eq!(t.app.document, "1元\n20元");
+        t.run(vec![], Modifiers::NONE);
+    }
+}
+
+#[test]
+fn all_constant_buttons_align_and_insert_parseable_expressions() {
+    let mut t = UiTest::new("");
+    t.app.show_functions = true;
+    t.run(vec![], Modifiers::NONE);
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let center = label_center(&frame, "常量").y;
+    for item in crate::engine::CONSTANTS {
+        let pos = label_center(&frame, item.label);
+        assert!(
+            (center - pos.y).abs() < 1.5,
+            "{} {center} vs {}",
+            item.label,
+            pos.y
+        );
+        for name in item.names {
+            let row = crate::engine::evaluate_row(name, &mut Default::default());
+            assert_eq!(row.steps[0].amount, item.value);
+        }
+    }
+    t.click(label_center(&frame, "√2"));
+    assert_eq!(t.app.document, "sqrt2");
+    assert_eq!(t.app.book.rows[0].labels, ["1.41"]);
 }
 
 #[test]

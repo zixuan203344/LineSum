@@ -1,16 +1,46 @@
 //! On-demand system font discovery. The picker needs names and advances, not
 //! the (often multi-megabyte) outlines of every installed CJK typeface.
 use std::{
+    borrow::Cow,
     collections::HashSet,
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Component, Path, PathBuf},
+    sync::OnceLock,
 };
 use ttf_parser::{Face as Font, PlatformId, RawFace, RawFaceTables, Tag, name_id};
 
 const MAX_FILE: u64 = 128 * 1024 * 1024;
 const MAX_FACES: u32 = 128;
 const MAX_TABLE: u32 = 2 * 1024 * 1024;
+
+// Keep only the fallback for the lifetime of the process. Epaint can borrow
+// this TTC for the UI and editor too, avoiding large copies on startup or DPI
+// changes. Arbitrary fonts selected in the picker remain reclaimable.
+pub(crate) fn cjk_fallback() -> Option<(&'static Path, &'static [u8])> {
+    static CJK: OnceLock<Option<(PathBuf, Vec<u8>)>> = OnceLock::new();
+    CJK.get_or_init(|| {
+        let fonts = std::env::var_os("WINDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| "C:/Windows".into())
+            .join("Fonts");
+        [
+            fonts.join("msyh.ttc"),
+            fonts.join("simhei.ttf"),
+            fonts.join("simsun.ttc"),
+            "/System/Library/Fonts/PingFang.ttc".into(),
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc".into(),
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc".into(),
+        ]
+        .into_iter()
+        .find_map(|path| {
+            let bytes = fs::read(&path).ok()?;
+            Some((path.canonicalize().unwrap_or(path), bytes))
+        })
+    })
+    .as_ref()
+    .map(|(path, bytes)| (path.as_path(), bytes.as_slice()))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Face {
@@ -101,17 +131,25 @@ impl Face {
 
     /// Revalidate saved settings and TTC membership on use. A font may have
     /// been moved, uninstalled, or replaced since the last session.
-    pub fn bytes(&self) -> Option<Vec<u8>> {
+    pub fn bytes(&self) -> Option<Cow<'static, [u8]>> {
         if self.index >= MAX_FACES {
             return None;
         }
         let (file, size) = directories()
             .iter()
             .find_map(|root| open(root, &self.file))?;
-        let mut bytes = Vec::with_capacity(size as usize);
-        if file.take(size + 1).read_to_end(&mut bytes).ok()? as u64 != size {
-            return None;
-        }
+        let bytes = if let Some((path, cached)) = cjk_fallback()
+            && self.file == path
+            && cached.len() as u64 == size
+        {
+            Cow::Borrowed(cached)
+        } else {
+            let mut bytes = Vec::with_capacity(size as usize);
+            if file.take(size + 1).read_to_end(&mut bytes).ok()? as u64 != size {
+                return None;
+            }
+            Cow::Owned(bytes)
+        };
         let font = Font::parse(&bytes, self.index).ok()?;
         let tables = font.tables();
         if (tables.glyf.is_none() && tables.cff.is_none() && tables.cff2.is_none())
@@ -438,6 +476,26 @@ mod tests {
         ] {
             assert!(!allowed(root, Path::new(bad)), "{bad}");
         }
+    }
+
+    #[test]
+    fn custom_fallback_reuses_bytes_and_still_validates_the_face() {
+        let Some((path, data)) = cjk_fallback() else {
+            return;
+        };
+        let Some((_, _, mut face)) = Font::parse(data, 0)
+            .ok()
+            .and_then(|font| describe(&font, path, 0))
+        else {
+            return;
+        };
+        if !directories().iter().any(|root| allowed(root, path)) {
+            return;
+        }
+        let bytes = face.bytes().unwrap();
+        assert!(std::ptr::eq(data, bytes.as_ref()));
+        face.name.push('!');
+        assert!(face.bytes().is_none());
     }
 
     #[test]

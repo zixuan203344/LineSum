@@ -176,7 +176,7 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                     ),
                     (
                         "参数与常量",
-                        "多参数建议用分号，如 pow(2;10)。可直接使用 π、e、τ。",
+                        "多参数用分号，如 pow(2;10)。悬停常量按钮查看含义和数值。",
                     ),
                 ],
             );
@@ -227,7 +227,7 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                     ("历史", "回车提交后记录。单击插入原式，右键复制结果。"),
                 ],
             );
-            examples(ui, page, ["1 nmi 转 米", "125.5 万元 转 元"]);
+            examples(ui, page, ["100元 × 13%", "32°F 转 摄氏度"]);
         }
         HelpPage::Files => {
             guide(

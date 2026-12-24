@@ -34,6 +34,8 @@ impl SettingsTab {
 
 #[path = "help.rs"]
 mod help;
+#[path = "history.rs"]
+mod history;
 use help::input_help;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -297,7 +299,7 @@ impl NotebookApp {
                     .on_hover_text("回车到空行时带入结果，Shift+Enter 可插入新行");
                     ui.separator();
                     for (label, help, command) in [
-                        ("求和", "合计每行末尾的结果并复制  Ctrl+S", Total),
+                        ("求和", "预览合计；Ctrl+S 直接插入并复制", PreviewTotal),
                         ("金额", "中文大小写金额", Money),
                         ("换算", "换算当前或选中行  Ctrl+U", Units),
                     ] {
@@ -454,70 +456,6 @@ impl NotebookApp {
                         });
                     });
                 })
-            });
-    }
-
-    pub(super) fn history_panel(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("history")
-            .frame(bar_frame(ctx))
-            .resizable(true)
-            .default_height(135.)
-            .height_range(75.0..=(ctx.screen_rect().height() * 0.45).max(75.))
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong("计算历史");
-                    ui.weak("单击插入算式 · 右键复制结果");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("清除未锁定记录").clicked() {
-                            self.history.retain(|h| h.locked);
-                        }
-                    });
-                });
-                if self.history.is_empty() {
-                    ui.weak("按 Enter 提交算式后，记录会显示在这里。");
-                }
-                let mut delete = None;
-                let mut copied = false;
-                egui::ScrollArea::vertical().show_rows(ui, 24., self.history.len(), |ui, rows| {
-                    for i in rows {
-                        let h = &mut self.history[i];
-                        ui.horizontal(|ui| {
-                            if ui
-                                .small_button(if h.locked { "解锁" } else { "锁定" })
-                                .clicked()
-                            {
-                                h.locked = !h.locked;
-                            }
-                            if ui
-                                .add_enabled(!h.locked, egui::Button::new("删除").small())
-                                .clicked()
-                            {
-                                delete = Some(i);
-                            }
-                            let text = format!("{}    =    {}", h.expression, h.result);
-                            let click = ui
-                                .add(
-                                    egui::Label::new(text)
-                                        .truncate()
-                                        .sense(egui::Sense::click()),
-                                )
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if click.clicked() {
-                                self.pending = Some(Insert(h.expression.clone()));
-                            }
-                            if click.secondary_clicked() {
-                                ctx.copy_text(remove_thousands_separators(&h.result));
-                                copied = true;
-                            }
-                        });
-                    }
-                });
-                if let Some(i) = delete {
-                    self.history.remove(i);
-                }
-                if copied {
-                    self.set_status("已复制历史结果");
-                }
             });
     }
 
@@ -713,6 +651,8 @@ impl NotebookApp {
                         ui.columns(2, |col| {
                             col[0].checkbox(&mut s.spacing, "运算符自动空格");
                             col[1].checkbox(&mut s.grouping, "提交时加千分位");
+                            col[0].checkbox(&mut s.wrap_expressions, "自动换行")
+                                .on_hover_text("长算式按输入区宽度折行并缩进，不改变原文、行号或结果");
                         });
                     });
                 }
@@ -737,7 +677,7 @@ impl NotebookApp {
             GeneralPage::Startup => {
                 settings_group(ui, "启动", |ui| {
                     ui.columns(2, |col| {
-                        self.startup.settings_ui(&mut col[0]);
+                        self.startup.settings_ui(&mut col[0], &mut s.silent_start);
                         col[1]
                             .checkbox(&mut s.update_on_start, "启动时自动检查更新")
                             .on_hover_text("启动时在后台检查新版本。也可在「关于」中手动检查。");
@@ -792,7 +732,91 @@ impl NotebookApp {
         }
     }
 
+    pub(super) fn dismiss_tool(&mut self, ctx: &egui::Context) {
+        if self.ime
+            || !self.candidates.is_empty()
+            || !ctx.input(|i| {
+                i.focused
+                    && i.key_pressed(Key::Escape)
+                    && !i.events.iter().any(|e| matches!(e, Event::Ime(_)))
+            })
+            || ctx.memory(|m| m.any_popup_open())
+        {
+            return;
+        }
+        let Some(top) = ctx.top_layer_id() else {
+            return;
+        };
+        // Close only the front tool. Popups, IME and search own their own Esc.
+        if self.show_functions && top.id == egui::Id::new("函数速查") {
+            self.show_functions = false;
+        } else if self.show_units && top.id == egui::Id::new("单位换算") {
+            self.show_units = false;
+        } else if self.money.is_open() && top.id == egui::Id::new("金额转换") {
+            self.money.close();
+        } else if self.sum_preview.is_some() && top.id == egui::Id::new("求和") {
+            self.sum_preview = None;
+        } else {
+            return;
+        }
+        ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        self.focus_editor = true;
+        ctx.request_repaint();
+    }
+
+    fn sum_window(&mut self, ctx: &egui::Context) {
+        let Some(preview) = &self.sum_preview else {
+            return;
+        };
+        let mut open = true;
+        let mut copied = false;
+        egui::Window::new("求和")
+            .collapsible(false)
+            .resizable(false)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.set_width(350.);
+                ui.weak("合计每行最后一个结果，跳过已有的合计行");
+                ui.add_space(5.);
+                match preview {
+                    Ok(total) => {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(total)
+                                    .size(21.)
+                                    .color(ui.visuals().hyperlink_color),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(total);
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button("插入并复制").clicked() {
+                                self.pending = Some(Total);
+                            }
+                            if ui.button("仅复制").clicked() {
+                                ctx.copy_text(remove_thousands_separators(total));
+                                copied = true;
+                            }
+                            ui.weak("Esc 关闭");
+                        });
+                    }
+                    Err(message) => {
+                        ui.colored_label(ui.visuals().error_fg_color, message);
+                    }
+                }
+            });
+        if copied {
+            self.set_status("已复制合计");
+        }
+        if !open || copied || matches!(self.pending, Some(Total)) {
+            self.sum_preview = None;
+            self.focus_editor = true;
+        }
+    }
+
     pub(super) fn windows(&mut self, ctx: &egui::Context) {
+        self.sum_window(ctx);
         self.money.show(ctx);
         if self.show_settings {
             let _ = self.settings_window(ctx);
@@ -867,10 +891,21 @@ impl NotebookApp {
                     let changed = function_search(ui, &mut self.function_filter);
                     ui.add_space(4.);
                     ui.horizontal(|ui| {
-                        ui.weak("常量");
-                        for name in ["π", "pi", "e", "τ"] {
-                            if ui.add_sized([38., 26.], egui::Button::new(name)).clicked() {
-                                self.pending = Some(Insert(name.into()));
+                        ui.spacing_mut().item_spacing.x = 5.;
+                        ui.spacing_mut().button_padding.x = 5.;
+                        ui.set_height(28.);
+                        ui.add_sized([36., 28.], egui::Label::new(RichText::new("常量").weak()));
+                        for item in crate::engine::CONSTANTS {
+                            let width = if item.label.len() > 3 { 48. } else { 38. };
+                            if ui
+                                .add_sized([width, 28.], egui::Button::new(item.label))
+                                .on_hover_ui(|ui| {
+                                    ui.strong(item.description);
+                                    ui.monospace(format!("{} ≈ {}", item.label, item.value));
+                                })
+                                .clicked()
+                            {
+                                self.pending = Some(Insert(item.names[0].into()));
                             }
                         }
                     });
@@ -1105,6 +1140,67 @@ fn unit_combo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn silent_start_is_next_to_sign_in_and_independent_of_normal_minimize() {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let mut app = NotebookApp {
+            settings: serde_json::from_str("{}").unwrap(),
+            ..Default::default()
+        };
+        assert!(!app.settings.silent_start);
+        let render = |app: &mut NotebookApp, events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.set_width(472.);
+                        app.general_settings(ui, GeneralPage::Startup);
+                    });
+                },
+            )
+        };
+        let _ = render(&mut app, vec![]);
+        let output = render(&mut app, vec![]);
+        let label = |name| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let sign_in = label("开机自启动");
+        let pos = label("静默启动");
+        assert!(pos.x > sign_in.x && (sign_in.y - pos.y).abs() <= 1.);
+        for pressed in [true, false] {
+            let _ = render(
+                &mut app,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        let json = serde_json::to_string(&app.settings).unwrap();
+        let saved: Settings = serde_json::from_str(&json).unwrap();
+        assert!(saved.silent_start);
+        assert!(!saved.desktop.tray);
+    }
 
     #[test]
     fn right_numbers_default_on_for_legacy_settings_and_follow_checkbox() {

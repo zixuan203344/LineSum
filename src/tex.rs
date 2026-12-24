@@ -17,6 +17,7 @@ use std::{collections::HashMap, ops::Range, sync::Arc};
 
 struct Slot {
     row: usize,
+    visual: usize,
     col: usize,
     chars: Range<usize>,
     layout: Option<Arc<MathBox>>,
@@ -239,6 +240,13 @@ impl Formulas {
                         line_height: Some(appearance.line_height()),
                         ..Default::default()
                     };
+                    if measured.is_some_and(|m| m.x + 6. > job.wrap.max_width) {
+                        // An oversized formula must remain readable and editable
+                        // rather than being cropped by the result column.
+                        measured = None;
+                        layout = None;
+                        deferred = false;
+                    }
                     if let Some(m) = measured {
                         let width = m.x + 6.;
                         let step = (width * scale / (count - 1) as f32).floor() / scale;
@@ -268,6 +276,7 @@ impl Formulas {
                     }
                     self.slots.push(Slot {
                         row,
+                        visual: row,
                         col,
                         chars,
                         layout,
@@ -287,6 +296,42 @@ impl Formulas {
             }
             std::mem::take(&mut entry.used)
         });
+    }
+
+    /// Locate visual rows once per layout, never by rescanning the galley
+    /// for each formula in every frame. A rendered formula is a single box:
+    /// force a break before it if the line would split its placeholder.
+    pub fn wrap_slots(&mut self, galley: &Galley, allow_retry: bool) -> Option<LayoutJob> {
+        if self.slots.is_empty() || !galley.job.wrap.max_width.is_finite() {
+            return None;
+        }
+        let mut retry = None;
+        let mut visual = 0;
+        let mut start = 0;
+        for slot in &mut self.slots {
+            if slot.layout.is_none() {
+                continue;
+            }
+            while visual + 1 < galley.rows.len() {
+                let next = start + galley.rows[visual].char_count_including_newline();
+                if slot.chars.start < next {
+                    break;
+                }
+                start = next;
+                visual += 1;
+            }
+            slot.visual = visual;
+            slot.col = slot.chars.start - start;
+            let row = &galley.rows[visual];
+            if allow_retry && slot.col > 0 && slot.chars.end > start + row.glyphs.len() {
+                let job = retry.get_or_insert_with(|| (*galley.job).clone());
+                let section = row.glyphs[slot.col].section_index as usize;
+                // epaint resets the leading offset at a soft line break.
+                job.sections[section].leading_space = job.wrap.max_width + 1.;
+                job.wrap.break_anywhere = true;
+            }
+        }
+        retry
     }
 
     pub fn paint(
@@ -314,7 +359,7 @@ impl Formulas {
         {
             relayout |= slot.deferred;
             if let Some(m) = &slot.layout {
-                let row = &galley.rows[slot.row];
+                let row = &galley.rows[slot.visual];
                 let x = origin.x + row.x_offset(slot.col) + 3.;
                 if x < painter.clip_rect().right() && x + m.width > painter.clip_rect().left() {
                     let y = origin.y + row.rect.center().y + (m.up - m.down) * 0.5;

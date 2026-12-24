@@ -68,8 +68,11 @@ fn is_han(c: char) -> bool {
 }
 
 fn load(face: &Face, chinese: bool) -> Option<egui::FontData> {
-    let mut data = egui::FontData::from_owned(face.bytes()?);
-    data.index = face.index;
+    let mut data = egui::FontData {
+        font: face.bytes()?,
+        index: face.index,
+        tweak: Default::default(),
+    };
     // Align outline centers without assuming common ascenders or line gaps.
     let font = ttf_parser::Face::parse(&data.font, data.index).ok()?;
     let a = f32::from(font.ascender());

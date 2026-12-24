@@ -231,6 +231,12 @@ pub fn paste<'a>(text: &str, variables: impl Iterator<Item = &'a str>) -> String
                 rest = &rest[end..];
                 continue;
             }
+            if ch == '°' && rest[ch.len_utf8()..].starts_with(['c', 'C', 'f', 'F']) {
+                let end = ch.len_utf8() + 1;
+                result.push_str(&rest[..end]);
+                rest = &rest[end..];
+                continue;
+            }
             if ch.is_alphabetic() || ch == '_' {
                 let end = rest
                     .find(|c: char| !c.is_alphanumeric() && c != '_')

@@ -505,7 +505,12 @@ fn token_at(line: &str, comma_separator: bool, after_value: bool) -> (&str, Kind
             }
             (line, Kind::Label)
         }
-        '+' | '-' | '*' | '/' | '^' | '=' | '(' | ')' | ';' => (first, Kind::Operator),
+        '+' | '-' | '*' | '/' | '^' | '%' | '=' | '(' | ')' | ';' => (first, Kind::Operator),
+        '℃' | '℉' => (first, Kind::Unit),
+        '°' => match chars.next().map(normalize_char) {
+            Some('C' | 'c' | 'F' | 'f') => (&line[..line.len() - chars.as_str().len()], Kind::Unit),
+            _ => (first, Kind::Invalid),
+        },
         '→' => (first, Kind::Keyword),
         '@' => {
             let name = word_head(&line[first.len()..]);

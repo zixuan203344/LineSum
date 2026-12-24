@@ -256,6 +256,14 @@ pub struct MoneyDialog {
 }
 
 impl MoneyDialog {
+    pub(crate) fn is_open(&self) -> bool {
+        self.visible
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.visible = false;
+    }
+
     pub fn open(&mut self, value: Option<&Value>, precision: usize) {
         self.original = value.and_then(as_yuan);
         self.input = self

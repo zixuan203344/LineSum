@@ -215,9 +215,24 @@ impl Value {
         Self { amount, unit: None }
     }
     fn base(&self) -> Number {
+        debug_assert!(!self.unit.is_some_and(|u| u.family() == Family::Temperature));
         self.amount
             .clone()
             .scaled(self.unit.map_or_else(BigRational::one, Unit::factor))
+    }
+
+    fn check_temperature(&self) -> Result<(), String> {
+        if let Some(unit) = self.unit
+            && unit.family() == Family::Temperature
+        {
+            let Number::Finite(reading) = &self.amount else {
+                return Err("温度必须是有限数值".into());
+            };
+            if reading.is_negative() && reading < &unit.absolute_zero() {
+                return Err("温度不能低于绝对零度（0 K）".into());
+            }
+        }
+        Ok(())
     }
 
     /// Bare addends stand for the corresponding base unit. Keep explicit
@@ -231,6 +246,7 @@ impl Value {
         let source = self
             .unit
             .ok_or_else(|| "Cannot convert a unitless value".to_owned())?;
+        self.check_temperature()?;
         if source == target {
             return Ok(self);
         }
@@ -241,8 +257,17 @@ impl Value {
                 target.label()
             ));
         }
+        let scale = source.factor() / target.factor();
+        let amount = if source.family() == Family::Temperature {
+            // First measure the distance from absolute zero, then rescale it
+            // and restore the new origin. All three terms are exact rationals.
+            let delta = self.amount - Number::Finite(source.absolute_zero());
+            delta.scaled(scale) + Number::Finite(target.absolute_zero())
+        } else {
+            self.amount.scaled(scale)
+        };
         Ok(Self {
-            amount: self.amount.scaled(source.factor() / target.factor()),
+            amount,
             unit: Some(target),
         })
     }
@@ -638,13 +663,71 @@ pub fn catalog() -> impl Iterator<Item = &'static (&'static str, &'static str, &
         .chain(radix::CATALOG)
 }
 
+pub(crate) struct MathConstant {
+    pub label: &'static str,
+    pub names: &'static [&'static str],
+    pub description: &'static str,
+    pub value: f64,
+}
+
+// The first spelling is inserted by the picker. The same catalogue drives
+// parsing, completion, reserved names and the values shown by tooltips.
+pub(crate) const CONSTANTS: &[MathConstant] = &[
+    MathConstant {
+        label: "π",
+        names: &["π", "圆周率"],
+        description: "圆周率 · 圆的周长与直径之比",
+        value: std::f64::consts::PI,
+    },
+    MathConstant {
+        label: "pi",
+        names: &["pi", "PI"],
+        description: "圆周率 · π 的英文输入方式",
+        value: std::f64::consts::PI,
+    },
+    MathConstant {
+        label: "e",
+        names: &["e", "自然常数"],
+        description: "自然常数 · 自然对数的底数",
+        value: std::f64::consts::E,
+    },
+    MathConstant {
+        label: "τ",
+        names: &["τ", "tau"],
+        description: "圆周常数 · 一整圈的弧度数（2π）",
+        value: std::f64::consts::TAU,
+    },
+    MathConstant {
+        label: "φ",
+        names: &["φ", "phi", "黄金比"],
+        description: "黄金比 · 黄金分割中长段与短段之比",
+        value: std::f64::consts::GOLDEN_RATIO,
+    },
+    MathConstant {
+        label: "√2",
+        names: &["sqrt2", "根号二"],
+        description: "2 的平方根 · 单位正方形的对角线长度",
+        value: std::f64::consts::SQRT_2,
+    },
+    MathConstant {
+        label: "ln2",
+        names: &["ln2"],
+        description: "2 的自然对数 · 用于对数换底",
+        value: std::f64::consts::LN_2,
+    },
+    MathConstant {
+        label: "ln10",
+        names: &["ln10"],
+        description: "10 的自然对数 · 用于对数换底",
+        value: std::f64::consts::LN_10,
+    },
+];
+
 fn constant(word: &str) -> Option<f64> {
-    match word {
-        "pi" | "PI" | "π" | "圆周率" => Some(std::f64::consts::PI),
-        "e" | "自然常数" => Some(std::f64::consts::E),
-        "tau" | "τ" => Some(std::f64::consts::TAU),
-        _ => None,
-    }
+    CONSTANTS
+        .iter()
+        .find(|item| item.names.contains(&word))
+        .map(|item| item.value)
 }
 
 /// Also warn in manual mode, without evaluating the expression or mutating
@@ -752,14 +835,15 @@ enum Token {
     Star,
     Slash,
     Caret,
+    Percent,
     LParen,
     RParen,
     Eq,
     As,
     Separator,
     Function(&'static str),
-    // An exact result, not rounded text, carried over to the next chain step.
-    Carry(Value),
+    // Keep a rate's syntax (10% = +5%) within this exact calculation.
+    Carry(Value, bool),
 }
 
 /// One flag per opening parenthesis. In a semicolon-delimited call, decimal
@@ -813,6 +897,7 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
             '*' => Token::Star,
             '/' => Token::Slash,
             '^' => Token::Caret,
+            '%' => Token::Percent,
             '(' => {
                 let multi = matches!(out.last(), Some(Token::Function(name))
                     if math::accepts_multiple(name)||matches!(*name,"base"|"进制"));
@@ -828,7 +913,15 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
             ',' if separators.last() == Some(&true) => Token::Separator,
             '→' => Token::As,
             '=' => Token::Eq,
-            '$' | '€' | '¥' => {
+            '°' => {
+                let Some(letter @ ('c' | 'C' | 'f' | 'F')) = chars.get(i).copied() else {
+                    return Err("温度单位请写 °C 或 °F".into());
+                };
+                i += 1;
+                let s = format!("°{letter}");
+                Token::Unit(Unit::parse(&s).unwrap(), s)
+            }
+            '$' | '€' | '¥' | '℃' | '℉' => {
                 let s = c.to_string();
                 Token::Unit(Unit::parse(&s).unwrap(), s)
             }
@@ -969,6 +1062,36 @@ fn magnitude_factor(suffix: &str) -> Option<u64> {
     })
 }
 
+/// The percent sign is syntax, not a stored unit. Keep it only while
+/// parsing an operand: a saved rate of 13% is the exact ratio 13/100.
+struct Operand {
+    value: Value,
+    percent: bool,
+}
+
+impl Operand {
+    fn plain(value: Value) -> Self {
+        Self {
+            value,
+            percent: false,
+        }
+    }
+
+    fn add_or_subtract(self, rhs: Self, op: char) -> Result<Self, String> {
+        // 100 + 10% adds 10% of 100, whereas 10% + 5% adds rates.
+        // Reuse ordinary unit-aware arithmetic for the adjustment itself.
+        let delta = if rhs.percent && !self.percent {
+            arithmetic(self.value.clone(), rhs.value, '*')?
+        } else {
+            rhs.value
+        };
+        Ok(Self {
+            value: arithmetic(self.value, delta, op)?,
+            percent: self.percent && rhs.percent,
+        })
+    }
+}
+
 struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
@@ -994,7 +1117,8 @@ impl Parser<'_> {
             _ => None,
         };
         loop {
-            let mut value = self.expr()?;
+            let operand = self.expr()?;
+            let mut value = operand.value;
             if self.take(|t| matches!(t, Token::As)) {
                 match self.next() {
                     Some(Token::Unit(u, name)) => {
@@ -1034,6 +1158,7 @@ impl Parser<'_> {
                         | Token::Star
                         | Token::Slash
                         | Token::Caret
+                        | Token::Percent
                         | Token::As
                         | Token::Unit(..)
                 )
@@ -1043,14 +1168,18 @@ impl Parser<'_> {
             // Reuse the consumed '=' slot so the next expression has the
             // previous result as its left operand, with normal precedence.
             self.pos -= 1;
-            self.tokens[self.pos] = Token::Carry(value);
+            self.tokens[self.pos] = Token::Carry(value, operand.percent);
         }
     }
 
     fn is_continuation(&self, name: &str, rest: &[Token]) -> bool {
         self.vars.contains_key(name)
             && match rest {
-                [] | [Token::Star | Token::Slash | Token::Caret | Token::As, ..] => true,
+                []
+                | [
+                    Token::Star | Token::Slash | Token::Caret | Token::Percent | Token::As,
+                    ..,
+                ] => true,
                 [Token::Unit(_, target), ..] => {
                     !self.vars.contains_key(target)
                         && !matches!(rest.get(1), Some(Token::Number(_)))
@@ -1059,33 +1188,33 @@ impl Parser<'_> {
             }
     }
 
-    fn expr(&mut self) -> Result<Value, String> {
+    fn expr(&mut self) -> Result<Operand, String> {
         let mut left = self.term()?;
         loop {
             if self.take(|t| matches!(t, Token::Plus)) {
-                left = arithmetic(left, self.term()?, '+')?;
+                left = left.add_or_subtract(self.term()?, '+')?;
             } else if self.take(|t| matches!(t, Token::Minus)) {
-                left = arithmetic(left, self.term()?, '-')?;
+                left = left.add_or_subtract(self.term()?, '-')?;
             } else {
                 return Ok(left);
             }
         }
     }
 
-    fn term(&mut self) -> Result<Value, String> {
+    fn term(&mut self) -> Result<Operand, String> {
         let mut left = self.unary()?;
         loop {
             if self.take(|t| matches!(t, Token::Star)) {
-                left = arithmetic(left, self.unary()?, '*')?;
+                left = Operand::plain(arithmetic(left.value, self.unary()?.value, '*')?);
             } else if self.take(|t| matches!(t, Token::Slash)) {
-                left = arithmetic(left, self.unary()?, '/')?;
+                left = Operand::plain(arithmetic(left.value, self.unary()?.value, '/')?);
             } else {
                 return Ok(left);
             }
         }
     }
 
-    fn unary(&mut self) -> Result<Value, String> {
+    fn unary(&mut self) -> Result<Operand, String> {
         let mut negative = false;
         while matches!(self.peek(), Some(Token::Plus | Token::Minus)) {
             negative ^= matches!(self.peek(), Some(Token::Minus));
@@ -1099,25 +1228,26 @@ impl Parser<'_> {
         self.depth += 1;
         let result = self.power();
         self.depth -= 1;
-        let mut value = result?;
+        let mut operand = result?;
         if negative {
-            value.amount = -value.amount;
+            operand.value.amount = -operand.value.amount;
         }
-        Ok(value)
+        operand.value.check_temperature()?;
+        Ok(operand)
     }
 
-    fn power(&mut self) -> Result<Value, String> {
+    fn power(&mut self) -> Result<Operand, String> {
         let base = self.primary()?;
         if self.take(|t| matches!(t, Token::Caret)) {
             // Parsing the exponent as a unary expression makes powers
             // right-associative and permits a signed exponent: 2^-3.
-            power(base, self.unary()?)
+            power(base.value, self.unary()?.value).map(Operand::plain)
         } else {
             Ok(base)
         }
     }
 
-    fn primary(&mut self) -> Result<Value, String> {
+    fn primary(&mut self) -> Result<Operand, String> {
         let prefix = match self.peek() {
             Some(Token::Unit(unit, name))
                 if matches!(name.as_str(), "$" | "€" | "¥")
@@ -1129,6 +1259,7 @@ impl Parser<'_> {
             _ => None,
         };
         let currency_prefix = prefix.is_some();
+        let mut percent = false;
         let mut value = match (prefix, self.next()) {
             (Some(Token::Unit(unit, _)), Some(Token::Number(n))) => Value {
                 amount: n,
@@ -1136,7 +1267,10 @@ impl Parser<'_> {
             },
             (Some(_), _) => return Err("Missing value after currency symbol".into()),
             (None, Some(Token::Number(n))) => Value::scalar(n),
-            (None, Some(Token::Carry(v))) => v,
+            (None, Some(Token::Carry(v, is_rate))) => {
+                percent = is_rate;
+                v
+            }
             (None, Some(Token::Function(name))) => {
                 if !self.take(|t| matches!(t, Token::LParen)) {
                     return Err(format!("Expected '(' after {name}"));
@@ -1144,10 +1278,10 @@ impl Parser<'_> {
                 if matches!(self.peek(), Some(Token::RParen)) {
                     return Err(format!("Missing value inside {name}"));
                 }
-                let first = self.expr()?;
+                let first = self.expr()?.value;
                 let mut args = vec![first];
                 while self.take(|t| matches!(t, Token::Separator)) {
-                    args.push(self.expr()?);
+                    args.push(self.expr()?.value);
                 }
                 if !self.take(|t| matches!(t, Token::RParen)) {
                     return Err("Missing closing parenthesis".into());
@@ -1175,17 +1309,19 @@ impl Parser<'_> {
                 .or_else(|| constant(&name).map(Value::scalar))
                 .ok_or_else(|| format!("Unknown variable: {name}"))?,
             (None, Some(Token::LParen)) => {
-                let v = self.expr()?;
+                let nested = self.expr()?;
                 if !self.take(|t| matches!(t, Token::RParen)) {
                     return Err("Missing closing parenthesis".into());
                 }
-                v
+                percent = nested.percent;
+                nested.value
             }
             (None, Some(_)) => return Err("Expected a value".into()),
             (None, None) => return Err("Incomplete expression".into()),
         };
         if let Some(Token::Magnitude(factor)) = self.peek().cloned() {
             self.pos += 1;
+            percent = false;
             value.amount = value
                 .amount
                 .scaled(BigRational::from_integer(BigInt::from(factor)));
@@ -1198,8 +1334,16 @@ impl Parser<'_> {
         {
             self.pos += 1;
             value.unit = Some(unit);
+            percent = false;
         }
-        Ok(value)
+        if self.take(|t| matches!(t, Token::Percent)) {
+            if value.unit.is_some() {
+                return Err("百分号前应为无单位数值".into());
+            }
+            value.amount = value.amount.scaled(BigRational::new(1.into(), 100.into()));
+            percent = true;
+        }
+        Ok(Operand { value, percent })
     }
 
     fn peek(&self) -> Option<&Token> {
@@ -1317,12 +1461,43 @@ fn add_or_subtract(a: Value, b: Value, op: char, unit: Unit) -> Result<Value, St
     })
 }
 
+// A bare addend is a temperature interval (K), not an absolute reading.
+// Unlike a conversion it needs only a scale change, never an offset.
+fn shift_temperature(mut reading: Value, delta: Number, unit: Unit) -> Result<Value, String> {
+    reading.amount = reading.amount + delta.scaled(BigRational::one() / unit.factor());
+    reading.check_temperature()?;
+    Ok(reading)
+}
+
 pub(crate) fn arithmetic(a: Value, b: Value, op: char) -> Result<Value, String> {
     match (a.unit, b.unit, op) {
         (None, None, '+') => Ok(Value::scalar(a.amount + b.amount)),
         (None, None, '-') => Ok(Value::scalar(a.amount - b.amount)),
         (None, None, '*') => Ok(Value::scalar(a.amount * b.amount)),
         (None, None, '/') => Ok(Value::scalar(a.amount / b.amount)),
+        (Some(u), Some(v), _) if u.family() == Family::Temperature && u.compatible(v) => {
+            match op {
+                // A difference is a signed scalar interval, so e.g. a negative
+                // difference can never be mistaken for a negative absolute K.
+                '-' => Ok(Value::scalar(
+                    a.convert(Unit::Kelvin)?.amount - b.convert(Unit::Kelvin)?.amount,
+                )),
+                '/' => Ok(Value::scalar(
+                    a.convert(Unit::Kelvin)?.amount / b.convert(Unit::Kelvin)?.amount,
+                )),
+                '+' => Err("两个绝对温度不能相加，求平均温度请用 avg".into()),
+                _ => Err("不支持绝对温度相乘".into()),
+            }
+        }
+        (Some(u), None, _) if u.family() == Family::Temperature => match op {
+            '+' => shift_temperature(a, b.amount, u),
+            '-' => shift_temperature(a, -b.amount, u),
+            _ => Err("绝对温度不支持直接乘除纯数字".into()),
+        },
+        (None, Some(u), _) if u.family() == Family::Temperature => match op {
+            '+' => shift_temperature(b, a.amount, u),
+            _ => Err("纯数字只能作为温差与绝对温度相加".into()),
+        },
         (Some(u), None, '*') => Ok(Value {
             amount: a.amount * b.amount,
             unit: Some(u),

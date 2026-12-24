@@ -94,7 +94,9 @@ fn magnitude_suffixes_work_after_currency_prefix() {
 #[test]
 fn magnitude_suffixes_are_case_sensitive() {
     assert_eq!(format_value(value("10m"), 0), "10 m");
-    for source in ["10K", "10b", "10t"] {
+    assert_eq!(format_value(value("10K"), 0), "10 K");
+    assert_eq!(format_value(value("10k"), 0), "10 000");
+    for source in ["10b", "10t"] {
         assert_eq!(error(source), "Unexpected token");
     }
 }

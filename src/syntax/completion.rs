@@ -30,6 +30,10 @@ fn last_word(line: &str) -> &str {
     &line[line.trim_end_matches(ident).len()..]
 }
 
+fn unit_char(ch: char) -> bool {
+    ident(ch) || matches!(ch, '°' | '℃' | '℉')
+}
+
 // Look for the last conversion, even before its target is a valid token.
 // Only consider the active operand, not earlier conversions or annotations.
 fn conversion(line: &str) -> Option<(&str, &str, &str)> {
@@ -59,7 +63,7 @@ fn conversion(line: &str) -> Option<(&str, &str, &str)> {
     if source.is_empty()
         || !tail
             .chars()
-            .all(|c| ident(c) || c.is_whitespace() || matches!(c, '/' | '$' | '€' | '¥'))
+            .all(|c| unit_char(c) || c.is_whitespace() || matches!(c, '/' | '$' | '€' | '¥'))
     {
         return None;
     }
@@ -85,7 +89,7 @@ fn after_number(word: &str) -> &str {
 }
 
 fn quantity_prefix(line: &str, explicit: bool) -> Option<&str> {
-    let last = last_word(line);
+    let last = &line[line.trim_end_matches(unit_char).len()..];
     let mut prefix = after_number(last);
     let mut before = &line[..line.len() - prefix.len()];
     // Include a preceding word only if it forms a compound unit e.g. ft/s
@@ -124,7 +128,13 @@ fn quantity_prefix(line: &str, explicit: bool) -> Option<&str> {
 // the denominator of a speed unit behind when editing its numerator.
 fn suffix_chars(prefix: &str, right: &str, unit: bool) -> usize {
     let end = right
-        .find(|ch| !ident(ch) || (unit && matches!(ch, '转' | '换')))
+        .find(|ch| {
+            if unit {
+                !unit_char(ch) || matches!(ch, '转' | '换')
+            } else {
+                !ident(ch)
+            }
+        })
         .unwrap_or(right.len());
     let mut suffix = &right[..end];
     if unit && right[end..].starts_with(['/', ' ']) {
@@ -319,8 +329,9 @@ pub fn suggestions<'a>(
         (name, scope, false)
     });
     let functions = functions().map(|name| (name, "函数", true));
-    let constants = ["pi", "π", "圆周率", "e", "自然常数", "tau", "τ"]
-        .into_iter()
+    let constants = crate::engine::CONSTANTS
+        .iter()
+        .flat_map(|item| item.names.iter().copied())
         .map(|name| (name, "常量", false));
     let previous = PREVIOUS.iter().map(|&name| (name, "上次结果", false));
     for (name, kind, function) in variables.chain(functions).chain(constants).chain(previous) {
@@ -482,6 +493,35 @@ mod tests {
             }
         }
         assert!(options("1米转").iter().any(|s| s.unit == Some(Angstrom)));
+    }
+
+    #[test]
+    fn temperature_targets_and_spelling_preserve_the_numeric_prefix() {
+        use Unit::*;
+        for (line, expected) in [
+            ("0℃转", [Fahrenheit, Kelvin]),
+            ("32°F转", [Celsius, Kelvin]),
+            ("273.15K转", [Celsius, Fahrenheit]),
+        ] {
+            let choices = options(line);
+            assert_eq!(choices.len(), 2, "{line}");
+            for (item, unit) in choices.iter().zip(expected) {
+                assert_eq!(item.unit, Some(unit), "{line}");
+            }
+        }
+        for (input, expected) in [
+            ("0°", "0°C"),
+            ("0°c转°", "0°c转°F"),
+            ("-40℉ 转 ssd", "-40℉ 转 摄氏度"),
+            ("0℃转huashidu", "0℃转华氏度"),
+            ("0摄氏度转kew", "0摄氏度转开尔文"),
+        ] {
+            let mut text = input.to_string();
+            complete(&mut text, input.chars().count(), &options(input)[0]);
+            assert_eq!(text, expected);
+        }
+        assert!(options("10k")[0].preserve_enter, "k still means thousand");
+        assert!(options("1米转°").is_empty());
     }
 
     #[test]

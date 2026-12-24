@@ -116,12 +116,14 @@ mod windows {
                     Shell_NotifyIconW,
                 },
                 WindowsAndMessaging::{
-                    GetForegroundWindow, GetWindowRect, HICON, ICON_BIG, ICON_SMALL,
+                    GWL_STYLE, GetForegroundWindow, GetWindowRect, HICON, ICON_BIG, ICON_SMALL,
                     IDI_APPLICATION, IsIconic, IsWindowVisible, IsZoomed, LoadIconW, PostMessageW,
-                    RegisterWindowMessageW, SIZE_MINIMIZED, SW_HIDE, SW_MINIMIZE, SW_RESTORE,
-                    SendMessageW, SetForegroundWindow, ShowWindow, WA_INACTIVE, WM_ACTIVATE,
-                    WM_APP, WM_DISPLAYCHANGE, WM_ENTERSIZEMOVE, WM_GETICON, WM_HOTKEY,
-                    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCMOUSEMOVE, WM_SIZE,
+                    RegisterWindowMessageW, SIZE_MINIMIZED, STYLESTRUCT, SW_HIDE, SW_MINIMIZE,
+                    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageW,
+                    SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOWPOS, WM_ACTIVATE, WM_APP,
+                    WM_DISPLAYCHANGE, WM_ENTERSIZEMOVE, WM_GETICON, WM_HOTKEY, WM_LBUTTONUP,
+                    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCMOUSEMOVE, WM_SIZE, WM_STYLECHANGING,
+                    WM_WINDOWPOSCHANGING, WS_VISIBLE,
                 },
             },
         },
@@ -133,17 +135,20 @@ mod windows {
     const ID: usize = 0x4fac;
     const TRAY_CLICK: u32 = WM_APP + 0x4fa;
     const HIDE_MINIMIZED: u32 = TRAY_CLICK + 1;
+    const HIDE_ON_LAUNCH: u32 = TRAY_CLICK + 2;
     // Only integers are passed to the subclass, never a pointer to App state.
     const TRAY: usize = 1;
     const HOTKEY: usize = 2;
     const EDGE: usize = 4;
     const CLIPPED: usize = 8;
-    // Store the physical shadow width alongside the four subclass flags.
+    const START_HIDDEN: usize = 16;
+    // Store the physical shadow width alongside the subclass flags.
     const INSET_SHIFT: usize = 8;
 
     #[derive(Default)]
     pub struct Desktop {
         window: Option<NonZeroIsize>,
+        start_hidden: bool,
         attempted: Option<DesktopSettings>,
         inset: u16,
         error: Option<String>,
@@ -191,6 +196,12 @@ mod windows {
     }
 
     impl Desktop {
+        // Called only at creation. Changing the preference must never hide
+        // the window the user is currently interacting with.
+        pub(crate) fn request_silent_start(&mut self) {
+            self.start_hidden = true;
+        }
+
         pub fn hotkey_ui(&mut self, ui: &mut egui::Ui, settings: &mut DesktopSettings) {
             use crate::syntax::settings_group;
             settings_group(ui, "全局热键", |ui| {
@@ -227,6 +238,16 @@ mod windows {
             settings: &DesktopSettings,
             inset: u16,
         ) -> Result<(), String> {
+            let mut effective = *settings;
+            if self.start_hidden {
+                // Borrow a tray icon until the first restore. No timer and
+                // no changes to the user's normal minimize preference.
+                self.start_hidden = self
+                    .window
+                    .is_none_or(|id| registered(id.get() as HWND) & START_HIDDEN != 0);
+                effective.tray |= self.start_hidden;
+            }
+            let settings = &effective;
             let enabled = settings.hotkey || settings.tray || settings.edge;
             let handle = if enabled {
                 match frame.window_handle().map(|h| h.as_raw()) {
@@ -261,8 +282,11 @@ mod windows {
             self.attempted = Some(*settings);
             self.inset = inset;
             let result = match handle {
-                Some(id) => configure(id.get() as HWND, settings, inset),
-                None if enabled => Err("暂未获得窗口句柄。".into()),
+                Some(id) => configure(id.get() as HWND, settings, inset, self.start_hidden),
+                None if enabled => {
+                    self.start_hidden = false;
+                    Err("暂未获得窗口句柄。".into())
+                }
                 None => Ok(()),
             };
             self.error = result.as_ref().err().cloned();
@@ -293,7 +317,12 @@ mod windows {
         flags
     }
 
-    fn configure(hwnd: HWND, settings: &DesktopSettings, inset: u16) -> Result<(), String> {
+    fn configure(
+        hwnd: HWND,
+        settings: &DesktopSettings,
+        inset: u16,
+        start_hidden: bool,
+    ) -> Result<(), String> {
         let mut flags = registered(hwnd);
         let mut errors = Vec::new();
         // Called only by eframe on the window's owning UI thread.
@@ -328,11 +357,19 @@ mod windows {
                 Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
                 flags &= !TRAY;
             }
+            // Never suppress startup without a working restore path.
+            if start_hidden && flags & TRAY != 0 {
+                flags |= START_HIDDEN;
+            }
             if flags == 0 {
                 RemoveWindowSubclass(hwnd, Some(window_proc), ID);
             } else if SetWindowSubclass(hwnd, Some(window_proc), ID, flags) == 0 {
                 remove(hwnd, flags);
                 errors.push("窗口消息注册失败。");
+            } else if flags & START_HIDDEN != 0 {
+                // Fallback after eframe's first paint if Windows ignored a
+                // visibility change. A prior restore cancels this message.
+                PostMessageW(hwnd, HIDE_ON_LAUNCH, 0, 0);
             }
         }
         if errors.is_empty() {
@@ -397,8 +434,17 @@ mod windows {
 
     fn restore(hwnd: HWND) {
         unsafe {
-            if IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+            let flags = registered(hwnd);
+            if flags & START_HIDDEN != 0
+                && SetWindowSubclass(hwnd, Some(window_proc), ID, flags & !START_HIDDEN) == 0
+            {
+                // Prefer a visible window even if Windows drops our hook.
+                remove(hwnd, flags);
+            }
+            if IsIconic(hwnd) != 0 {
                 ShowWindow(hwnd, SW_RESTORE);
+            } else if IsWindowVisible(hwnd) == 0 {
+                ShowWindow(hwnd, SW_SHOW);
             }
             SetForegroundWindow(hwnd);
         }
@@ -484,6 +530,28 @@ mod windows {
         }
     }
 
+    // eframe starts the root HWND hidden but unconditionally shows it after
+    // the first render. winit applies the visibility twice, via ShowWindow
+    // and GWL_STYLE. Keep both hidden until the first explicit restore.
+    unsafe fn suppress_initial_show(message: u32, wparam: WPARAM, lparam: LPARAM) {
+        // Windows supplies writable message-specific records for these two
+        // synchronous notifications, valid only until the callback returns.
+        unsafe {
+            match message {
+                WM_WINDOWPOSCHANGING if lparam != 0 => {
+                    let pos = &mut *(lparam as *mut WINDOWPOS);
+                    if pos.flags & SWP_SHOWWINDOW != 0 {
+                        pos.flags = (pos.flags & !SWP_SHOWWINDOW) | SWP_NOACTIVATE;
+                    }
+                }
+                WM_STYLECHANGING if wparam as i32 == GWL_STYLE && lparam != 0 => {
+                    (*(lparam as *mut STYLESTRUCT)).styleNew &= !WS_VISIBLE;
+                }
+                _ => {}
+            }
+        }
+    }
+
     unsafe extern "system" fn window_proc(
         hwnd: HWND,
         message: u32,
@@ -495,6 +563,15 @@ mod windows {
         static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
         // Windows invokes this callback on the same main window thread.
         unsafe {
+            if flags & START_HIDDEN != 0 {
+                suppress_initial_show(message, wparam, lparam);
+                if message == HIDE_ON_LAUNCH {
+                    if IsWindowVisible(hwnd) != 0 {
+                        ShowWindow(hwnd, SW_HIDE);
+                    }
+                    return 0;
+                }
+            }
             if flags & EDGE != 0 {
                 match message {
                     WM_ACTIVATE if wparam as u32 & 0xffff == WA_INACTIVE => collapse(hwnd, flags),
@@ -539,10 +616,11 @@ mod windows {
                     && !add_icon(hwnd) =>
                 {
                     // Explorer restarted. Never leave a hidden window without an icon.
-                    if flags == TRAY {
+                    let remaining = flags & !(TRAY | START_HIDDEN);
+                    if remaining == 0 {
                         RemoveWindowSubclass(hwnd, Some(window_proc), ID);
-                    } else {
-                        SetWindowSubclass(hwnd, Some(window_proc), ID, flags & !TRAY);
+                    } else if SetWindowSubclass(hwnd, Some(window_proc), ID, remaining) == 0 {
+                        remove(hwnd, flags);
                     }
                     if IsWindowVisible(hwnd) == 0 {
                         restore(hwnd);
@@ -557,6 +635,43 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn silent_launch_suppresses_only_first_show_and_visible_style() {
+            let mut pos = WINDOWPOS {
+                flags: SWP_SHOWWINDOW | 1,
+                ..Default::default()
+            };
+            let mut style = STYLESTRUCT {
+                styleOld: 0,
+                styleNew: WS_VISIBLE | 1,
+            };
+            unsafe {
+                suppress_initial_show(WM_WINDOWPOSCHANGING, 0, (&raw mut pos) as LPARAM);
+                suppress_initial_show(WM_STYLECHANGING, 0, (&raw mut style) as LPARAM);
+                assert_eq!(style.styleNew, WS_VISIBLE | 1);
+                suppress_initial_show(
+                    WM_STYLECHANGING,
+                    GWL_STYLE as WPARAM,
+                    (&raw mut style) as LPARAM,
+                );
+            }
+            assert_eq!(pos.flags, SWP_NOACTIVATE | 1);
+            assert_eq!(style.styleNew, 1);
+        }
+
+        #[test]
+        fn silent_launch_without_a_window_handle_fails_open() {
+            let mut desktop = Desktop::default();
+            let settings = DesktopSettings::default();
+            desktop.request_silent_start();
+            let frame = eframe::Frame::_new_kittest();
+            assert!(desktop.update(&frame, &settings, 0).is_err());
+            assert!(desktop.attempted.unwrap().tray);
+            assert!(!desktop.start_hidden && !settings.tray);
+            assert!(desktop.update(&frame, &settings, 0).is_ok());
+            assert!(!desktop.attempted.unwrap().tray);
+        }
 
         #[test]
         fn edge_strips_use_monitor_local_bounds() {

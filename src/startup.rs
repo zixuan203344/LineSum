@@ -10,7 +10,7 @@ pub(crate) struct Startup {
 
 impl Startup {
     #[cfg(windows)]
-    pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui, silent_start: &mut bool) {
         use std::time::{Duration, Instant};
 
         // Only query while this page is being viewed. Polling does not
@@ -24,12 +24,17 @@ impl Startup {
         }
         let mut enabled = matches!(self.cached, Some((_, Ok(true))));
         let available = matches!(self.cached, Some((_, Ok(_))));
-        let check = ui
-            .add_enabled(available, egui::Checkbox::new(&mut enabled, "开机自启动"))
-            .on_hover_text("当前用户登录 Windows 时，自动打开此位置的程序。");
-        if check.changed() {
-            self.cached = Some((Instant::now(), windows::update(Some(enabled))));
-        }
+        ui.horizontal_wrapped(|ui| {
+            let check = ui
+                .add_enabled(available, egui::Checkbox::new(&mut enabled, "开机自启动"))
+                .on_hover_text("当前用户登录 Windows 时，自动打开此位置的程序。");
+            if check.changed() {
+                self.cached = Some((Instant::now(), windows::update(Some(enabled))));
+            }
+            ui.checkbox(silent_start, "静默启动").on_hover_text(
+                "下次启动时直接收至系统托盘，单击图标恢复。手动启动也生效，不改变平时的最小化行为。",
+            );
+        });
         if let Some((_, Err(error))) = &self.cached {
             ui.colored_label(ui.visuals().error_fg_color, error);
             if ui.small_button("重新检测").clicked() {
@@ -40,9 +45,13 @@ impl Startup {
     }
 
     #[cfg(not(windows))]
-    pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui) {
-        ui.add_enabled(false, egui::Checkbox::new(&mut false, "开机自启动"))
-            .on_disabled_hover_text("仅在 Windows 上可用。");
+    pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui, silent_start: &mut bool) {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled(false, egui::Checkbox::new(&mut false, "开机自启动"))
+                .on_disabled_hover_text("仅在 Windows 上可用。");
+            ui.add_enabled(false, egui::Checkbox::new(silent_start, "静默启动"))
+                .on_disabled_hover_text("仅在 Windows 上可用。");
+        });
     }
 }
 
