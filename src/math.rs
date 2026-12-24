@@ -114,20 +114,29 @@ fn approximate(result: f64) -> Result<Value, String> {
     }
 }
 
-// Compute in the first argument's unit. Don't silently compare e.g. meters
-// and kilograms or add different currencies as if they were dimensionless.
+// Compute in the first explicit unit. With bare arguments use the same
+// base-unit convention as + and -, regardless of argument order.
 fn aggregate(name: &str, args: Vec<Value>) -> Result<Value, String> {
     let count = args.len();
-    let mut values = args.into_iter();
-    let first = values.next().ok_or("至少需要一个参数")?;
-    let unit = first.unit;
-    let mut result = finite(first)?;
+    let unit = args.iter().find_map(|v| v.unit).map(|u| {
+        if args.iter().any(|v| v.unit.is_none()) {
+            u.mixed_unit()
+        } else {
+            u
+        }
+    });
+    let mut values = args.into_iter().map(|value| {
+        finite(if let Some(target) = unit {
+            value
+                .convert_or_base(target)
+                .map_err(|_| "统计函数的参数必须具有兼容的单位")?
+        } else {
+            value
+        })
+    });
+    let mut result = values.next().ok_or("至少需要一个参数")??;
     for value in values {
-        let next = finite(match (unit, value.unit) {
-            (a, b) if a == b => value,
-            (Some(a), Some(b)) if a.compatible(b) => value.convert(a)?,
-            _ => return Err("统计函数的参数必须具有兼容的单位".into()),
-        })?;
+        let next = value?;
         result = match name {
             "min" => result.min(next),
             "max" => result.max(next),
@@ -479,7 +488,9 @@ mod tests {
         assert_eq!(mean.unit, Some(Unit::Kilometer));
         assert_eq!(mean.amount, 0.6);
         assert_eq!(apply("min", args, Angle::Degrees).unwrap().amount, 0.2);
-        assert!(apply("sum", vec![km.clone(), Value::scalar(3.)], Angle::Degrees).is_err());
+        let sum = apply("sum", vec![km.clone(), Value::scalar(3.)], Angle::Degrees).unwrap();
+        assert_eq!(sum.unit, Some(Unit::Kilometer));
+        assert_eq!(sum.amount, 1.003);
         assert!(apply("cos", vec![km], Angle::Degrees).is_err());
     }
 

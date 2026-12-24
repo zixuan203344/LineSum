@@ -379,6 +379,10 @@ impl NotebookApp {
 
     pub(super) fn footer(&mut self, ctx: &egui::Context) {
         let theme = self.settings.appearance.theme();
+        self.constant_alert = self
+            .constant_alert
+            .take()
+            .filter(|(_, at)| at.elapsed() < Duration::from_secs(4));
         if self
             .status
             .as_ref()
@@ -405,13 +409,22 @@ impl NotebookApp {
                     );
                     ui.separator();
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.toggle_value(&mut self.show_functions, "ƒx  函数速查")
-                            .on_hover_text("按中英文名称搜索，点击插入函数或示例");
-                        if ui.toggle_value(&mut self.settings.pin, "置顶").changed() {
-                            ctx.request_repaint();
+                        if ui
+                            .toggle_value(&mut self.show_functions, "ƒx  函数速查")
+                            .on_hover_text("按中英文名称搜索，点击插入函数或示例")
+                            .changed()
+                            && self.show_functions
+                        {
+                            ctx.data_mut(|d| d.insert_temp(function_search_id(), true));
+                            self.candidates.clear();
+                        }
+                        if ui.button("设置").clicked() {
+                            self.open_settings(ctx);
                         }
                         ui.separator();
-                        let message = if let Some(preview) = &self.preview {
+                        let message = if let Some((name, _)) = &self.constant_alert {
+                            format!("「{name}」是常量，请更换变量名")
+                        } else if let Some(preview) = &self.preview {
                             format!("光标前  =  {preview}")
                         } else if let Some((msg, at)) = &self.status {
                             ctx.request_repaint_after(
@@ -427,16 +440,17 @@ impl NotebookApp {
                         } else {
                             format!("自动保存至 {}  ·  Ctrl+空格 补全", self.sheet_title())
                         };
-                        let color = if self.status.is_some() || self.preview.is_some() {
-                            theme.accent
+                        let text = RichText::new(&message);
+                        let text = if let Some((_, at)) = &self.constant_alert {
+                            flash_warning(ui, text, at.elapsed())
+                        } else if self.status.is_some() || self.preview.is_some() {
+                            text.color(theme.accent)
                         } else {
-                            theme.muted
+                            text.color(theme.muted)
                         };
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::Label::new(RichText::new(&message).color(color)).truncate(),
-                            )
-                            .on_hover_text(message);
+                            ui.add(egui::Label::new(text).truncate())
+                                .on_hover_text(message);
                         });
                     });
                 })
@@ -849,11 +863,9 @@ impl NotebookApp {
                 .collapsible(false)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.function_filter)
-                            .hint_text("搜索函数：sin、正弦、进制…")
-                            .desired_width(f32::INFINITY),
-                    );
+                    ui.set_width(430.);
+                    let changed = function_search(ui, &mut self.function_filter);
+                    ui.add_space(4.);
                     ui.horizontal(|ui| {
                         ui.weak("常量");
                         for name in ["π", "pi", "e", "τ"] {
@@ -865,56 +877,152 @@ impl NotebookApp {
                     ui.weak("点名称插入函数或包裹选区，点右侧插入示例。");
                     ui.separator();
                     let filter = self.function_filter.trim().to_ascii_lowercase();
-                    egui::ScrollArea::vertical()
+                    let mut list = egui::ScrollArea::vertical()
                         .max_height((ctx.screen_rect().height() - 225.).clamp(102., 376.))
-                        .id_salt("functions-list")
-                        .show(ui, |ui| {
-                            let mut found = false;
-                            for &(en, zh, example) in crate::engine::catalog()
-                                .filter(|(en, zh, _)| en.contains(&filter) || zh.contains(&filter))
-                            {
-                                found = true;
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add_sized(
-                                            [86., 26.],
-                                            egui::Button::new(RichText::new(en).monospace()),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.pending = Some(Function(en));
-                                    }
-                                    if ui.selectable_label(false, zh).clicked() {
-                                        self.pending = Some(Function(zh));
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            if ui
-                                                .add_sized(
-                                                    [150., 26.],
-                                                    egui::Button::new(
-                                                        RichText::new(example).monospace(),
-                                                    ),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.pending = Some(Insert(example.into()));
-                                            }
-                                        },
-                                    );
-                                });
-                            }
-                            if !found {
-                                ui.weak("没有匹配的函数");
-                            }
-                        });
+                        .id_salt("functions-list");
+                    if changed {
+                        list = list.vertical_scroll_offset(0.);
+                    }
+                    list.show(ui, |ui| {
+                        let mut found = false;
+                        for &(en, zh, example) in crate::engine::catalog()
+                            .filter(|(en, zh, _)| en.contains(&filter) || zh.contains(&filter))
+                        {
+                            found = true;
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add_sized(
+                                        [86., 26.],
+                                        egui::Button::new(RichText::new(en).monospace()),
+                                    )
+                                    .clicked()
+                                {
+                                    self.pending = Some(Function(en));
+                                }
+                                if ui.selectable_label(false, zh).clicked() {
+                                    self.pending = Some(Function(zh));
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui
+                                            .add_sized(
+                                                [150., 26.],
+                                                egui::Button::new(
+                                                    RichText::new(example).monospace(),
+                                                ),
+                                            )
+                                            .clicked()
+                                        {
+                                            self.pending = Some(Insert(example.into()));
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                        if !found {
+                            ui.weak("没有匹配的函数");
+                        }
+                    });
                 });
             if matches!(self.pending, Some(Insert(_) | Function(_))) {
                 self.show_functions = false;
             }
         }
     }
+}
+
+// Three background pulses, not continuous animation. Keep the warning legible
+// even between flashes and schedule only the next transition.
+fn flash_warning(ui: &egui::Ui, text: RichText, elapsed: Duration) -> RichText {
+    let phase = elapsed.as_millis() / 260;
+    let error = ui.visuals().error_fg_color;
+    let text = text.strong().color(error);
+    let next = if phase < 6 {
+        Duration::from_millis((phase as u64 + 1) * 260)
+    } else {
+        Duration::from_secs(4)
+    };
+    ui.ctx().request_repaint_after(next.saturating_sub(elapsed));
+    if phase < 6 && phase.is_multiple_of(2) {
+        text.background_color(ui.visuals().panel_fill.lerp_to_gamma(error, 0.20))
+    } else {
+        text
+    }
+}
+
+fn function_search_id() -> egui::Id {
+    egui::Id::new("function-search")
+}
+
+fn function_search(ui: &mut egui::Ui, filter: &mut String) -> bool {
+    let id = function_search_id();
+    // The first window pass is for sizing only and discards input focus.
+    let opening = ui.is_visible() && ui.data_mut(|d| d.remove_temp::<bool>(id)).unwrap_or(false);
+    let focused = opening || ui.memory(|m| m.has_focus(id));
+    let accent = ui.visuals().hyperlink_color;
+    let fill = ui.visuals().window_fill.lerp_to_gamma(accent, 0.07);
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(
+            1.5_f32,
+            if focused {
+                accent
+            } else {
+                accent.lerp_to_gamma(fill, 0.32)
+            },
+        ))
+        .corner_radius(7.)
+        .inner_margin(egui::Margin::symmetric(9, 5))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.set_height(26.);
+                let (icon, _) = ui.allocate_exact_size(egui::vec2(17., 18.), egui::Sense::hover());
+                let center = icon.center() - egui::vec2(2., 2.);
+                let stroke = egui::Stroke::new(1.7_f32, accent);
+                ui.painter().circle_stroke(center, 5.2, stroke);
+                ui.painter().line_segment(
+                    [center + egui::vec2(3.7, 3.7), center + egui::vec2(8., 8.)],
+                    stroke,
+                );
+                let label = ui.label(RichText::new("搜索").strong().color(accent));
+                let clear_width = 46.;
+                let width = ui.available_width() - clear_width - ui.spacing().item_spacing.x;
+                let input = ui
+                    .add_sized(
+                        [width, 26.],
+                        egui::TextEdit::singleline(filter)
+                            .id(id)
+                            .frame(false)
+                            .desired_width(width)
+                            .hint_text("输入函数名，如 sin、正弦、进制")
+                            .vertical_align(egui::Align::Center),
+                    )
+                    .labelled_by(label.id);
+                let icon_clicked = ui
+                    .interact(
+                        icon.union(label.rect),
+                        id.with("icon"),
+                        egui::Sense::click(),
+                    )
+                    .clicked();
+                if opening || icon_clicked {
+                    input.request_focus();
+                }
+                if !filter.is_empty()
+                    && ui
+                        .add_sized([clear_width, 25.], egui::Button::new("清空"))
+                        .clicked()
+                {
+                    filter.clear();
+                    input.request_focus();
+                    return true;
+                }
+                input.changed()
+            })
+            .inner
+        })
+        .inner
 }
 
 fn about(ui: &mut egui::Ui, updater: &mut crate::update::Updater) {
@@ -1184,7 +1292,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing title control: {label}"))
         };
         let mut right = 0.;
-        for label in [env!("APP_ZH"), "−", "+", "列表", "导入", "导出", "设置"] {
+        for label in [env!("APP_ZH"), "−", "+", "列表", "导入", "导出", "置顶"] {
             let rect = text_rect(label);
             assert!(
                 rect.left() > right && rect.right() < 580. - 10. - 3. * 46.,

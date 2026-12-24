@@ -548,15 +548,16 @@ impl NotebookApp {
             }
         }
         let next = self.book.rows.get(i + 1);
-        let insert = self.settings.carry && (shift || next.is_none_or(|r| r.source.is_empty()));
+        // Reuse blank lines (including indentation), never jump into the
+        // following expression. Only Shift+Enter forces carry before content.
+        let blank = next.filter(|r| r.source.trim().is_empty());
+        let insert = self.settings.carry && (shift || next.is_none() || blank.is_some());
         let value = if insert {
             carry.unwrap_or_default()
         } else {
             String::new()
         };
-        if let Some(row) = next
-            && (!shift || row.source.is_empty())
-        {
+        if let Some(row) = blank {
             if !value.is_empty() {
                 self.replace(ctx, row.start..row.start, &value);
             } else {
@@ -564,7 +565,9 @@ impl NotebookApp {
             }
         } else {
             let end = self.book.range(i).end;
+            self.checkpoint(ctx);
             self.replace(ctx, end..end, &format!("\n{value}"));
+            self.checkpoint(ctx);
         }
         // A new empty row should not hide the expression just submitted.
         if !self.settings.live {

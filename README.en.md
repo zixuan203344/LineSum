@@ -125,7 +125,9 @@ Unit names and constants are reserved. Rename variables such as `hours` to `work
 | Weight | kg, g, mg, lb/lbs and long-form names |
 | Speed | `km/h`, `km/hr`, `m/s`, `mph`, `kn`, `ft/s`, `km/s` |
 
-Currency exchange rates are deliberately not included. Most mixed unit operations without a defined conversion retain Facit's arithmetic on displayed magnitudes. Adding or subtracting CNY and an incompatible unit is rejected, and document totals also reject incompatible units.
+In 0.1.1-dev, addition and subtraction interpret bare numbers in the matching base unit: metres, grams, seconds, metres per second, square metres, cubic metres or the relevant currency. For example, `1 km + 500` gives 1.5 km. In mixed CNY expressions the base and display unit is yuan: `11,000 + 60,000 + 200万元` gives 2,071,000 yuan. With explicit units the first unit determines the display. Statistics and document totals follow the same base-unit rules; document totals always normalize CNY to yuan. Incompatible sums, different currencies and unsupported compound units give errors rather than silently discarding units.
+
+The title bar includes the pin toggle. Settings are next to the function search at the bottom right. Each theme has independent colors for local variables, globals and units. Assigning to a constant flashes a warning in the status bar.
 
 ## Files and autosave
 
@@ -143,7 +145,7 @@ Press `Ctrl+Shift+F` to toggle the sidebar. Create a file, add multiple `.txt` f
 | `Ctrl+O` / `Ctrl+Shift+S` | Import / export text |
 | `Ctrl+S` | Insert and copy a total |
 | `Ctrl+Space` | Show completions |
-| `Enter` | Split at the caret within a row; insert a line on a blank row; commit and advance at the end |
+| `Enter` | Split at the caret within a row. At the end, reuse a blank row below or insert one before the next expression. On a blank row, always insert a line. |
 | `Shift+Enter` / `Ctrl+Enter` | Continue on a blank line below / split at the caret or selection |
 | `Ctrl+F` | Find and replace |
 | `Ctrl+U` | Convert compatible units in the current or selected rows |

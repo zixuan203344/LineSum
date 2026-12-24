@@ -215,11 +215,7 @@ impl Appearance {
                     let i = row * 3 + col;
                     let theme = THEMES[i];
                     let selected = i == current;
-                    let palette = if selected {
-                        self.effective_palette()
-                    } else {
-                        self.custom[i].unwrap_or(theme.syntax)
-                    };
+                    let palette = self.effective_palette(i);
                     let (rect, response) = ui
                         .allocate_exact_size(vec2(ui.available_width(), 34.), egui::Sense::click());
                     response.widget_info(|| {
@@ -247,11 +243,17 @@ impl Appearance {
                             egui::FontId::proportional(14.),
                             color(theme.syntax[0]),
                         );
-                        for (n, kind) in [Kind::Number, Kind::Variable, Kind::Function, Kind::Unit]
-                            .iter()
-                            .enumerate()
+                        for (n, kind) in [
+                            Kind::Number,
+                            Kind::Variable,
+                            Kind::GlobalVariable,
+                            Kind::Function,
+                            Kind::Unit,
+                        ]
+                        .iter()
+                        .enumerate()
                         {
-                            let center = pos2(rect.left() + 54. + n as f32 * 15., y);
+                            let center = pos2(rect.left() + 52. + n as f32 * 14., y);
                             painter.rect_filled(
                                 Rect::from_center_size(center, vec2(10., 12.)),
                                 2.,
@@ -504,9 +506,18 @@ mod tests {
             }
             fn flush(&mut self) {}
         }
-        let mut storage = Storage("(font_size:17)".into());
+        let old_palette = "((1,2,3),(4,5,6),(7,8,9),(10,11,12),(13,14,15),\
+                            (16,17,18),(19,20,21),(22,23,24),(25,26,27),(28,29,30))";
+        let mut storage = Storage(format!(
+            "(font_size:17,palette:{old_palette},custom:(None,None,None,Some({old_palette}),None,None))"
+        ));
         let mut appearance: Appearance = eframe::get_value(&storage, "legacy").unwrap();
         assert_eq!(appearance.font_size, 17);
+        assert_eq!(appearance.palette[Kind::Number as usize], [4, 5, 6]);
+        assert_eq!(appearance.custom[3], Some(appearance.palette));
+        let global = Kind::GlobalVariable as usize;
+        assert_eq!(appearance.palette_for(0)[global], THEMES[0].global_variable);
+        appearance.global_colors[0] = Some([244, 127, 51]);
         assert!(!appearance.rows.group_colors);
         appearance.rows.group_colors = true;
         let row = |a: &Appearance, i| {
@@ -535,7 +546,9 @@ mod tests {
         let edited = row(&appearance, 0);
         appearance.select_theme(3);
         assert_ne!(row(&appearance, 0), edited);
+        assert_eq!(appearance.palette_for(3)[global], THEMES[3].global_variable);
         appearance.select_theme(0);
+        assert_eq!(appearance.effective_palette(0)[global], [244, 127, 51]);
         assert_eq!(row(&appearance, 0), edited);
         eframe::set_value(&mut storage, "appearance", &appearance);
         let saved: Appearance = eframe::get_value(&storage, "appearance").unwrap();

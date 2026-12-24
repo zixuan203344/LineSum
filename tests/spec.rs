@@ -549,58 +549,28 @@ fn distance_divided_by_speed_derives_time() {
 }
 
 #[test]
-fn mixed_unit_addition_falls_back_to_scalar() {
-    assert_eq!(
-        value("2 hours + 3 kg"),
-        Value {
-            amount: 5.0.into(),
-            unit: None
-        }
-    );
+fn incompatible_addition_does_not_drop_units() {
+    assert!(error("2 hours + 3 kg").contains("不兼容"));
 }
 
 #[test]
-fn mixed_unit_subtraction_falls_back_to_scalar() {
-    assert_eq!(
-        value("7 hours - 3 kg"),
-        Value {
-            amount: 4.0.into(),
-            unit: None
-        }
-    );
+fn incompatible_subtraction_does_not_drop_units() {
+    assert!(error("7 hours - 3 kg").contains("不兼容"));
 }
 
 #[test]
-fn mixed_unit_multiplication_falls_back_to_scalar() {
-    assert_eq!(
-        value("4 m * 2 kg"),
-        Value {
-            amount: 8.0.into(),
-            unit: None
-        }
-    );
+fn incompatible_multiplication_does_not_drop_units() {
+    assert!(error("4 m * 2 kg").contains("复合单位"));
 }
 
 #[test]
-fn mixed_unit_division_falls_back_to_scalar() {
-    assert_eq!(
-        value("10 kg / 2 hours"),
-        Value {
-            amount: 5.0.into(),
-            unit: None
-        }
-    );
+fn incompatible_division_does_not_drop_units() {
+    assert!(error("10 kg / 2 hours").contains("复合单位"));
 }
 
 #[test]
-fn different_currencies_fall_back_to_scalar() {
-    assert_eq!(
-        value("5 USD + 3 EUR"),
-        Value {
-            amount: 8.0.into(),
-            unit: None
-        }
-    );
+fn incompatible_currencies_does_not_drop_units() {
+    assert!(error("5 USD + 3 EUR").contains("币种"));
 }
 
 #[test]

@@ -231,8 +231,12 @@ pub fn show_title_bar(
                     ui.spacing_mut().item_spacing.x = 4.;
                     ui.spacing_mut().button_padding.x = 6.;
 
-                    if ui.button("设置").clicked() {
-                        app.open_settings(ctx);
+                    if ui
+                        .toggle_value(&mut app.settings.pin, "置顶")
+                        .on_hover_text("让窗口保持在最前面")
+                        .changed()
+                    {
+                        ctx.request_repaint();
                     }
                     if ui
                         .button("导出")

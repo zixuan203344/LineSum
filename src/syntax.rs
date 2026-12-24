@@ -26,20 +26,24 @@ enum Kind {
     Label,
     Comment,
     Invalid,
+    GlobalVariable,
 }
 
-const CATEGORIES: [&str; 10] = [
-    "正文",
-    "数字",
-    "运算符",
-    "变量",
-    "函数",
-    "关键字",
-    "单位",
-    "标签",
-    "注释",
-    "异常字符",
+const CATEGORIES: [(Kind, &str); 11] = [
+    (Kind::Text, "正文"),
+    (Kind::Number, "数字"),
+    (Kind::Operator, "运算符"),
+    (Kind::Variable, "局部变量"),
+    (Kind::GlobalVariable, "全局变量"),
+    (Kind::Unit, "单位"),
+    (Kind::Function, "函数"),
+    (Kind::Keyword, "关键字"),
+    (Kind::Label, "标签"),
+    (Kind::Comment, "注释"),
+    (Kind::Invalid, "异常字符"),
 ];
+type SyntaxColors = [[u8; 3]; CATEGORIES.len()];
+
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
@@ -50,6 +54,8 @@ pub struct Appearance {
     palette: Palette,
     // Keep custom edits with their own base, never on a mismatched canvas.
     custom: [Option<Palette>; THEMES.len()],
+    // Separate overrides keep both legacy palette tuples readable.
+    global_colors: [Option<[u8; 3]>; THEMES.len()],
     rows: appearance::RowSettings,
     pub(crate) shadow: crate::shadow::ShadowSettings,
     pub(crate) fonts: crate::typefaces::Choices,
@@ -68,6 +74,7 @@ impl Default for Appearance {
             palette: THEMES[0].syntax,
             preset: None,
             custom: [None; THEMES.len()],
+            global_colors: [None; THEMES.len()],
             rows: appearance::RowSettings::default(),
             shadow: Default::default(),
             fonts: Default::default(),
@@ -107,29 +114,50 @@ impl Appearance {
         self.palette = self.custom[index].take().unwrap_or(THEMES[index].syntax);
     }
 
-    // Reserve a visual distinction even when custom swatches are identical.
-    // This adjustment is presentation-only; never overwrite the user's RGB.
-    fn effective_palette(&self) -> Palette {
-        let mut palette = self.palette;
-        let variable = palette[Kind::Variable as usize];
-        let unit = &mut palette[Kind::Unit as usize];
-        let distance = |other: [u8; 3]| -> u32 {
-            variable
-                .into_iter()
-                .zip(other)
-                .map(|(a, b)| u32::from(a.abs_diff(b)).pow(2))
-                .sum()
+    fn palette_for(&self, index: usize) -> SyntaxColors {
+        let theme = THEMES[index];
+        let base = if index == self.theme_index() {
+            self.palette
+        } else {
+            self.custom[index].unwrap_or(theme.syntax)
         };
-        if distance(*unit) < 50 * 50 {
-            let defaults = self.theme().syntax;
-            let fallback = defaults[Kind::Unit as usize];
-            *unit = if distance(fallback) >= 50 * 50 {
-                fallback
+        let mut colors = [[0; 3]; CATEGORIES.len()];
+        colors[..base.len()].copy_from_slice(&base);
+        colors[Kind::GlobalVariable as usize] =
+            self.global_colors[index].unwrap_or(theme.global_variable);
+        colors
+    }
+
+    // Keep variables and units distinguishable without overwriting the user's RGB.
+    fn effective_palette(&self, index: usize) -> SyntaxColors {
+        let mut colors = self.palette_for(index);
+        let theme = THEMES[index];
+        let local = colors[Kind::Variable as usize];
+        let unit = &mut colors[Kind::Unit as usize];
+        let close = |a: [u8; 3], b: [u8; 3]| {
+            a.into_iter()
+                .zip(b)
+                .map(|(x, y)| u32::from(x.abs_diff(y)).pow(2))
+                .sum::<u32>()
+                < 50 * 50
+        };
+        if close(local, *unit) {
+            let fallback = theme.syntax[Kind::Unit as usize];
+            *unit = if close(local, fallback) {
+                theme.syntax[Kind::Operator as usize]
             } else {
-                defaults[Kind::Operator as usize]
+                fallback
             };
         }
-        palette
+        let unit = *unit;
+        let global = &mut colors[Kind::GlobalVariable as usize];
+        if close(local, *global) || close(unit, *global) {
+            *global = std::iter::once(theme.global_variable)
+                .chain(theme.syntax)
+                .find(|&color| !close(local, color) && !close(unit, color))
+                .unwrap_or(theme.global_variable);
+        }
+        colors
     }
 
     pub fn font_size(&self) -> f32 {
@@ -161,10 +189,13 @@ impl Appearance {
                         ui.checkbox(&mut self.enabled, "语法高亮");
                         ui.checkbox(&mut self.show_right_numbers, "右侧行号")
                             .on_hover_text("在结果栏右侧显示对应行号，便于核对长算式");
-                        if self.palette != self.theme().syntax
+                        let index = self.theme_index();
+                        if (self.palette != THEMES[index].syntax
+                            || self.global_colors[index].is_some())
                             && ui.small_button("恢复配色").clicked()
                         {
-                            self.palette = self.theme().syntax;
+                            self.palette = THEMES[index].syntax;
+                            self.global_colors[index] = None;
                         }
                     });
                 });
@@ -204,22 +235,30 @@ impl Appearance {
             egui::CollapsingHeader::new("自定义颜色")
                 .default_open(true)
                 .show(ui, |ui| {
-                    egui::Grid::new("syntax_colors")
-                        .num_columns(4)
+                    let index = self.theme_index();
+                    let mut swatches = self.palette_for(index);
+                    egui::Grid::new(("syntax_colors", index))
+                        .num_columns(6)
                         .show(ui, |ui| {
-                            for (i, (color, name)) in
-                                self.palette.iter_mut().zip(CATEGORIES).enumerate()
-                            {
-                                crate::colors::button(ui, color);
+                            for (i, (kind, name)) in CATEGORIES.into_iter().enumerate() {
+                                crate::colors::button(ui, &mut swatches[kind as usize]);
                                 ui.label(name);
-                                if i % 2 == 1 {
+                                if i % 3 == 2 {
                                     ui.end_row();
                                 }
                             }
                         });
-                    let colors = self.effective_palette();
-                    if colors != self.palette {
-                        ui.colored_label(self.theme().lock, "变量与单位色太接近，已自动区分显示。");
+                    self.palette
+                        .copy_from_slice(&swatches[..Kind::GlobalVariable as usize]);
+                    let global = swatches[Kind::GlobalVariable as usize];
+                    self.global_colors[index] =
+                        (global != THEMES[index].global_variable).then_some(global);
+                    let colors = self.effective_palette(index);
+                    if colors != swatches {
+                        ui.colored_label(
+                            self.theme().lock,
+                            "局部变量、全局变量或单位颜色相近，已自动区分显示。",
+                        );
                     }
                     ui.horizontal(|ui| {
                         for (kind, label) in [
@@ -227,6 +266,8 @@ impl Appearance {
                             (Kind::Operator, "="),
                             (Kind::Number, "25"),
                             (Kind::Unit, "海里"),
+                            (Kind::Operator, "×"),
+                            (Kind::GlobalVariable, "@倍率"),
                             (Kind::Comment, "// 预览"),
                         ] {
                             let [r, g, b] = colors[kind as usize];
@@ -255,8 +296,9 @@ impl Appearance {
         hidden: impl Fn(usize) -> bool,
     ) -> LayoutJob {
         let mut job = LayoutJob::default();
-        let colors = self.effective_palette();
-        let theme = self.theme();
+        let index = self.theme_index();
+        let colors = self.effective_palette(index);
+        let theme = THEMES[index];
         job.text.reserve(text.len());
         job.wrap.max_width = f32::INFINITY;
         let mut arg_lists = Vec::new();
@@ -300,8 +342,17 @@ impl Appearance {
                 Color32::TRANSPARENT
             };
             let mut rest = line;
+            let mut after_value = false;
             while !rest.is_empty() {
-                let (token, kind) = token_at(rest, arg_lists.last() == Some(&true));
+                let (token, kind) = token_at(rest, arg_lists.last() == Some(&true), after_value);
+                // A scaled unit such as 百万元 is also a valid standalone name.
+                // Ignore whitespace and labels between a value and its suffix.
+                after_value = match kind {
+                    Kind::Text | Kind::Label => after_value,
+                    Kind::Number | Kind::Variable | Kind::GlobalVariable => true,
+                    Kind::Operator => matches!(token, ")" | "）"),
+                    _ => false,
+                };
                 // A comma in min(1,2) is punctuation, but in sqrt(1,2)
                 // or a plain number it remains the decimal separator.
                 match kind {
@@ -324,8 +375,6 @@ impl Appearance {
                 }
                 let note = matches!(kind, Kind::Comment | Kind::Label);
                 let hidden = note && peek == Some(index);
-                let global =
-                    self.enabled && kind == Kind::Variable && token.starts_with(['@', '＠']);
                 let [r, g, b] = colors[if self.enabled { kind } else { Kind::Text } as usize];
                 let font_id = if hidden {
                     // Retain the actual characters for selection & undo. At this
@@ -352,8 +401,8 @@ impl Appearance {
                             Color32::from_rgb(r, g, b)
                         },
                         italics: note && self.comment_italic,
-                        underline: if global {
-                            egui::Stroke::new(1_f32, theme.accent)
+                        underline: if self.enabled && kind == Kind::GlobalVariable {
+                            egui::Stroke::new(1_f32, Color32::from_rgb(r, g, b))
                         } else {
                             egui::Stroke::NONE
                         },
@@ -381,12 +430,14 @@ fn normalized(word: &str) -> Cow<'_, str> {
     }
 }
 
-fn word_kind(word: &str, after: &str) -> Kind {
+fn word_kind(word: &str, after: &str, after_value: bool) -> Kind {
     // "min" and "sec" can be either functions or time units.
     let call = after
         .trim_start()
         .starts_with(|ch| normalize_char(ch) == '(');
-    if Unit::parse(word).is_some() && !(call && functions().any(|name| name == word)) {
+    if (Unit::parse(word).is_some() && !(call && functions().any(|name| name == word)))
+        || (after_value && crate::engine::split_scaled_unit(word).is_some())
+    {
         Kind::Unit
     } else if is_keyword(word) {
         if functions().any(|name| name == word) {
@@ -412,7 +463,18 @@ fn word_head(line: &str) -> &str {
         return raw;
     }
     let word = normalized(raw);
-    let Some((left, op, _)) = split_conversion(&word) else {
+    let after = &line[end..];
+    let next = after.trim_start();
+    let phrase = if next.len() < after.len() && next.starts_with(|c: char| c.is_ascii_alphabetic())
+    {
+        let n = next
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(next.len());
+        crate::engine::unit_phrase(&word, &next[..n])
+    } else {
+        None
+    };
+    let Some((left, op, _)) = split_conversion(phrase.as_deref().unwrap_or(&word)) else {
         return raw;
     };
     let head = if left.is_empty() { op } else { left };
@@ -424,7 +486,7 @@ fn word_head(line: &str) -> &str {
     &raw[..bytes]
 }
 
-fn token_at(line: &str, comma_separator: bool) -> (&str, Kind) {
+fn token_at(line: &str, comma_separator: bool, after_value: bool) -> (&str, Kind) {
     let mut chars = line.chars();
     let ch = chars.next().unwrap();
     let first = &line[..ch.len_utf8()];
@@ -447,7 +509,7 @@ fn token_at(line: &str, comma_separator: bool) -> (&str, Kind) {
         '→' => (first, Kind::Keyword),
         '@' => {
             let name = word_head(&line[first.len()..]);
-            (&line[..first.len() + name.len()], Kind::Variable)
+            (&line[..first.len() + name.len()], Kind::GlobalVariable)
         }
         ',' if comma_separator => (first, Kind::Operator),
         '$' | '€' | '¥' => (first, Kind::Unit),
@@ -527,7 +589,7 @@ fn token_at(line: &str, comma_separator: bool) -> (&str, Kind) {
                     return (compound, Kind::Unit);
                 }
             }
-            (raw, word_kind(&normalized(raw), after))
+            (raw, word_kind(&normalized(raw), after, after_value))
         }
         _ => (first, Kind::Invalid),
     }
@@ -541,13 +603,13 @@ mod tests {
     use super::*;
 
     fn next_token(line: &str) -> (&str, Kind) {
-        token_at(line, false)
+        token_at(line, false, false)
     }
 
     #[test]
     fn global_tokens_and_separator_preserve_editor_offsets() {
-        assert_eq!(next_token("@rate=1"), ("@rate", Kind::Variable));
-        assert_eq!(next_token("＠费率转元"), ("＠费率", Kind::Variable));
+        assert_eq!(next_token("@rate=1"), ("@rate", Kind::GlobalVariable));
+        assert_eq!(next_token("＠费率转元"), ("＠费率", Kind::GlobalVariable));
         assert_eq!(next_token("$48"), ("$", Kind::Unit));
         let src = "rate = 1\n---\n@rate = 2";
         let job = Appearance::default().highlight(src, None, &BTreeSet::new());
@@ -561,7 +623,55 @@ mod tests {
         };
         assert_eq!(format("rate").underline, egui::Stroke::NONE);
         assert!(format("@rate").underline.width > 0.);
+        assert_ne!(format("rate").color, format("@rate").color);
         assert_eq!(format("---\n").color, Color32::TRANSPARENT);
+    }
+
+    #[test]
+    fn global_definitions_and_references_share_a_distinct_theme_color() {
+        let mut appearance = Appearance::default();
+        for (index, theme) in THEMES.iter().enumerate() {
+            appearance.select_theme(index);
+            let job = appearance.highlight("@rate=1\nrate=@rate+2元", None, &BTreeSet::new());
+            let sections = &job.sections;
+            let [r, g, b] = theme.global_variable;
+            let global = Color32::from_rgb(r, g, b);
+            assert_eq!(sections[0].format.color, global);
+            assert_eq!(sections[6].format.color, global);
+            assert_ne!(sections[4].format.color, global);
+            assert_ne!(sections[9].format.color, global);
+            assert_eq!(
+                appearance.effective_palette(index),
+                appearance.palette_for(index)
+            );
+            for kind in [Kind::Variable, Kind::Unit] {
+                let same = theme.syntax[kind as usize];
+                appearance.global_colors[index] = Some(same);
+                let shown = appearance.effective_palette(index);
+                assert_ne!(shown[Kind::GlobalVariable as usize], same);
+                assert_eq!(appearance.global_colors[index], Some(same));
+            }
+        }
+    }
+
+    #[test]
+    fn scaled_unit_suffixes_do_not_recolor_standalone_identifiers() {
+        let a = Appearance::default();
+        let source = "百万元=1\n2百万元转元\n5 万美元\n(1+2)百万元\n@价格 万美元\n百万元+1";
+        let job = a.highlight(source, None, &BTreeSet::new());
+        let color = |kind: Kind| {
+            let [r, g, b] = a.palette[kind as usize];
+            Color32::from_rgb(r, g, b)
+        };
+        let tokens = job
+            .sections
+            .iter()
+            .filter(|s| matches!(&source[s.byte_range.clone()], "百万元" | "万美元"))
+            .map(|s| s.format.color)
+            .collect::<Vec<_>>();
+        let local = color(Kind::Variable);
+        let unit = color(Kind::Unit);
+        assert_eq!(tokens, [local, unit, unit, unit, unit, local]);
     }
 
     #[test]
@@ -656,6 +766,8 @@ mod tests {
         assert!(rest.is_empty());
         assert_eq!(next_token("km/h / 2"), ("km/h", Kind::Unit));
         assert_eq!(next_token("公里/小时转米/秒"), ("公里/小时", Kind::Unit));
+        assert_eq!(next_token("m转nautical mile"), ("m", Kind::Unit));
+        assert_eq!(next_token("转nautical mile"), ("转", Kind::Keyword));
         assert_eq!(next_token("[备注【例】]1"), ("[备注【例】]", Kind::Label));
         assert_eq!(next_token("￥123"), ("￥", Kind::Unit));
         assert_eq!(next_token("万 + 1"), ("万", Kind::Number));
@@ -695,7 +807,8 @@ mod tests {
             spacing: 2,
             ..Default::default()
         };
-        let job = plain.highlight("a=5元 #demo", None, &BTreeSet::new());
+        let job = plain.highlight("@a=5元 #demo", None, &BTreeSet::new());
+        assert_eq!(job.sections[0].format.underline, egui::Stroke::NONE);
         assert!(
             job.sections
                 .iter()

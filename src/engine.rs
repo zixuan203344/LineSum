@@ -220,10 +220,20 @@ impl Value {
             .scaled(self.unit.map_or_else(BigRational::one, Unit::factor))
     }
 
+    /// Bare addends stand for the corresponding base unit. Keep explicit
+    /// conversions strict: e.g. `1 转 公里` still needs a source unit.
+    pub(crate) fn convert_or_base(mut self, target: Unit) -> Result<Self, String> {
+        self.unit.get_or_insert_with(|| target.base_unit());
+        self.convert(target)
+    }
+
     pub fn convert(self, target: Unit) -> Result<Self, String> {
         let source = self
             .unit
             .ok_or_else(|| "Cannot convert a unitless value".to_owned())?;
+        if source == target {
+            return Ok(self);
+        }
         if !source.compatible(target) {
             return Err(format!(
                 "Cannot convert {} to {}",
@@ -232,7 +242,7 @@ impl Value {
             ));
         }
         Ok(Self {
-            amount: self.base().scaled(BigRational::one() / target.factor()),
+            amount: self.amount.scaled(source.factor() / target.factor()),
             unit: Some(target),
         })
     }
@@ -636,6 +646,28 @@ fn constant(word: &str) -> Option<f64> {
         _ => None,
     }
 }
+
+/// Also warn in manual mode, without evaluating the expression or mutating
+/// variables. Ignore apparent assignments inside labels, formulas and comments.
+pub(crate) fn constant_assignment(line: &str) -> Option<String> {
+    let (lhs, _) = line.split_once(['=', '＝'])?;
+    let code;
+    let name = if lhs.contains(['[', '【', '［', '$', '＄']) {
+        code = expression_only(line);
+        code.split_once(['=', '＝'])?.0.trim()
+    } else {
+        lhs.trim()
+    };
+    if constant(name).is_some() {
+        return Some(name.to_owned());
+    }
+    if !name.contains(|c: char| ('！'..='～').contains(&c)) {
+        return None;
+    }
+    let normalized: String = name.chars().map(normalize_char).collect();
+    constant(&normalized).map(|_| normalized)
+}
+
 pub const PREVIOUS: &[&str] = &["ans", "prev", "上次结果", "上行结果", "前值"];
 pub(crate) const CONVERSIONS: &[&str] = &["转换为", "转为", "换算为", "换算成", "转成", "转"];
 
@@ -649,6 +681,21 @@ pub fn is_keyword(word: &str) -> bool {
 
 pub fn is_magnitude(word: &str) -> bool {
     magnitude_factor(word).is_some()
+}
+
+/// Compact quantities like 百万元 and 万美元 use the longest Chinese
+/// multiplier. An exact unit (千米, 千克, 万元…) always takes precedence.
+pub(crate) fn split_scaled_unit(word: &str) -> Option<(&str, &str)> {
+    if !word.starts_with(['十', '百', '千', '万', '亿']) || Unit::parse(word).is_some() {
+        return None;
+    }
+    // Every supported Chinese multiplier has one or two characters.
+    let mut chars = word.char_indices().skip(1);
+    let first = chars.next()?;
+    chars.next().into_iter().chain([first]).find_map(|(i, _)| {
+        let (scale, unit) = word.split_at(i);
+        (is_magnitude(scale) && Unit::parse(unit).is_some()).then_some((scale, unit))
+    })
 }
 
 pub fn normalize_char(c: char) -> char {
@@ -682,6 +729,16 @@ pub fn split_conversion(word: &str) -> Option<(&str, &str, &str)> {
         }
     }
     None
+}
+
+/// The two English words can follow a compact conversion marker, e.g.
+/// "m转nautical mile". Consume the second word only for a complete unit.
+pub(crate) fn unit_phrase(first: &str, second: &str) -> Option<String> {
+    if second.is_empty() || !(first.is_ascii() || first.contains(['转', '换'])) {
+        return None;
+    }
+    let phrase = format!("{first} {second}");
+    (Unit::parse(&phrase).is_some() || split_conversion(&phrase).is_some()).then_some(phrase)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -816,7 +873,7 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
                 while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
                     i += 1;
                 }
-                let word: String = chars[start..i].iter().collect();
+                let mut word: String = chars[start..i].iter().collect();
                 let mut next = i;
                 while next < chars.len() && chars[next].is_whitespace() {
                     next += 1;
@@ -828,19 +885,16 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
                     out.push(Token::Function(name));
                     continue;
                 }
-                if next != i
-                    && word.is_ascii()
-                    && chars.get(next).is_some_and(char::is_ascii_alphabetic)
-                {
+                if next != i && chars.get(next).is_some_and(char::is_ascii_alphabetic) {
                     let mut end = next;
                     while end < chars.len() && chars[end].is_ascii_alphabetic() {
                         end += 1;
                     }
-                    let pair = format!("{word} {}", chars[next..end].iter().collect::<String>());
-                    if let Some(unit) = Unit::parse(&pair) {
-                        out.push(Token::Unit(unit, pair));
+                    if let Some(pair) =
+                        unit_phrase(&word, &chars[next..end].iter().collect::<String>())
+                    {
+                        word = pair;
                         i = end;
-                        continue;
                     }
                 }
                 let adjacent_slash =
@@ -885,6 +939,13 @@ fn push_word(out: &mut Vec<Token>, word: &str, adjacent_slash: bool) {
         out.push(Token::Function(name));
     } else if let Some(factor) = magnitude_factor(word) {
         out.push(Token::Magnitude(factor));
+    } else if matches!(
+        out.last(),
+        Some(Token::Number(_) | Token::RParen | Token::Ident(_))
+    ) && let Some((scale, suffix)) = split_scaled_unit(word)
+    {
+        out.push(Token::Magnitude(magnitude_factor(scale).unwrap()));
+        out.push(Token::Unit(Unit::parse(suffix).unwrap(), suffix.to_owned()));
     } else {
         out.push(Token::Ident(word.to_owned()));
     }
@@ -1067,7 +1128,7 @@ impl Parser<'_> {
             }
             _ => None,
         };
-        let yuan_prefix = matches!(prefix, Some(Token::Unit(Unit::Yuan, _)));
+        let currency_prefix = prefix.is_some();
         let mut value = match (prefix, self.next()) {
             (Some(Token::Unit(unit, _)), Some(Token::Number(n))) => Value {
                 amount: n,
@@ -1130,7 +1191,10 @@ impl Parser<'_> {
                 .scaled(BigRational::from_integer(BigInt::from(factor)));
         }
         if let Some(Token::Unit(unit, _)) = self.peek().cloned()
-            && (value.unit.is_none() || (yuan_prefix && unit.is_cny()))
+            && (value.unit.is_none()
+                || (currency_prefix
+                    && (value.unit == Some(unit)
+                        || (value.unit == Some(Unit::Yuan) && unit.is_cny()))))
         {
             self.pos += 1;
             value.unit = Some(unit);
@@ -1240,6 +1304,19 @@ fn square_root(value: Value) -> Result<Value, String> {
     Ok(Value::scalar(amount))
 }
 
+fn add_or_subtract(a: Value, b: Value, op: char, unit: Unit) -> Result<Value, String> {
+    let left = a.convert_or_base(unit)?.amount;
+    let right = b.convert_or_base(unit)?.amount;
+    Ok(Value {
+        amount: if op == '+' {
+            left + right
+        } else {
+            left - right
+        },
+        unit: Some(unit),
+    })
+}
+
 pub(crate) fn arithmetic(a: Value, b: Value, op: char) -> Result<Value, String> {
     match (a.unit, b.unit, op) {
         (None, None, '+') => Ok(Value::scalar(a.amount + b.amount)),
@@ -1259,16 +1336,9 @@ pub(crate) fn arithmetic(a: Value, b: Value, op: char) -> Result<Value, String> 
             unit: Some(u),
         }),
         (None, Some(_), '/') => Err("Division by a unit-bearing value is unsupported".into()),
-        (Some(ua), Some(ub), '+' | '-') if ua.compatible(ub) => {
-            let converted = b.base().scaled(BigRational::one() / ua.factor());
-            Ok(Value {
-                amount: if op == '+' {
-                    a.amount + converted
-                } else {
-                    a.amount - converted
-                },
-                unit: Some(ua),
-            })
+        (Some(ua), Some(ub), '+' | '-') if ua.compatible(ub) => add_or_subtract(a, b, op, ua),
+        (Some(u), None, '+' | '-') | (None, Some(u), '+' | '-') => {
+            add_or_subtract(a, b, op, u.mixed_unit())
         }
         (Some(ua), Some(ub), '/') if ua.compatible(ub) => Ok(Value::scalar(a.base() / b.base())),
         (Some(ua), Some(ub), '/')
@@ -1354,14 +1424,22 @@ pub(crate) fn arithmetic(a: Value, b: Value, op: char) -> Result<Value, String> 
         (Some(ua), Some(ub), '+' | '-') if ua.is_cny() || ub.is_cny() => {
             Err("Incompatible currency addition".into())
         }
-        (Some(_), Some(_), '+') => Ok(Value::scalar(a.amount + b.amount)),
-        (Some(_), Some(_), '-') => Ok(Value::scalar(a.amount - b.amount)),
-        (Some(_), Some(_), '*') => Ok(Value::scalar(a.amount * b.amount)),
-        (Some(_), Some(_), '/') => Ok(Value::scalar(a.amount / b.amount)),
-        (Some(_), None, '+') => Ok(Value::scalar(a.amount + b.amount)),
-        (Some(_), None, '-') => Ok(Value::scalar(a.amount - b.amount)),
-        (None, Some(_), '+') => Ok(Value::scalar(a.amount + b.amount)),
-        (None, Some(_), '-') => Ok(Value::scalar(a.amount - b.amount)),
+        // A plain result is only meaningful when like dimensions cancel.
+        // Never silently compute on the displayed numbers of unrelated units.
+        (Some(ua), Some(ub), _) => {
+            let (left, right) = (ua.label_zh(), ub.label_zh());
+            if ua.family() == Family::Currency
+                && ub.family() == Family::Currency
+                && !ua.compatible(ub)
+            {
+                Err(format!("{left}与{right}不能直接运算，请先统一币种"))
+            } else if matches!(op, '+' | '-') {
+                Err(format!("{left}与{right}的单位不兼容，不能相加减"))
+            } else {
+                let sign = if op == '*' { '×' } else { '÷' };
+                Err(format!("暂不支持复合单位：{left} {sign} {right}"))
+            }
+        }
         _ => Err("Unsupported operation".into()),
     }
 }
@@ -1558,8 +1636,11 @@ mod tests {
         assert_eq!(last("2 hours / 30 minutes").amount, 4.0);
     }
     #[test]
-    fn mixed_units_fall_back() {
-        assert_eq!(last("2 hours + 3 kg"), Value::scalar(5.0));
+    fn incompatible_addition_does_not_change_the_last_result() {
+        let rows = evaluate_document("5米\n错误值 = 2 hours + 3 kg\nans\n错误值");
+        assert!(matches!(rows[1], LineResult::Error(_)));
+        assert_eq!(rows[2], rows[0]);
+        assert!(matches!(rows[3], LineResult::Error(_)));
     }
     #[test]
     fn currency_prefix_and_cancellation() {

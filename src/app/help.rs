@@ -74,7 +74,10 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                         "实时计算",
                         "左侧写算式，右侧看结果。关闭实时计算后按 Enter 提交。",
                     ),
-                    ("Enter", "行中按光标拆行，行末提交，空行新增一行。"),
+                    (
+                        "Enter",
+                        "行中拆行。行末优先进入下方空行，否则插行。空行再按则新增一行。",
+                    ),
                     ("Shift+Enter", "向下插行续算；Ctrl+Enter 强制拆行。"),
                     (
                         "Ctrl+空格",
@@ -115,7 +118,7 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                     ),
                     (
                         "ans  ·  prev",
-                        "引用本段最近的有效结果。单位和常量不能用作变量名。",
+                        "引用本段最近的有效结果。变量与常量重名时状态栏会闪烁提示。",
                     ),
                     (
                         "Ctrl+Shift+X/Y/Z",
@@ -204,6 +207,10 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                         "输入「转」只列出可换算的单位。不提供外汇汇率。",
                     ),
                     ("Ctrl+U", "换算当前行或选中行；无单位数值按左侧单位解释。"),
+                    (
+                        "混合加减",
+                        "纯数字按基础单位计：1 公里 + 500 得 1.5 公里，1 万元 + 1 得 10001 元。",
+                    ),
                 ],
             );
             guide(

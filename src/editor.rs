@@ -1,6 +1,7 @@
 //! Text transformations work on Unicode character offsets (egui's cursor unit).
 use crate::engine::{
     Family, Unit, is_keyword, is_magnitude, is_separator, normalize_char, split_conversion,
+    split_scaled_unit,
 };
 use crate::inline_math;
 use std::{collections::HashSet, ops::Range};
@@ -101,6 +102,14 @@ fn known(word: &str, vars: &HashSet<String>) -> bool {
         || is_magnitude(word)
         || vars.contains(word)
         || split_conversion(word).is_some()
+        || split_scaled_unit(word).is_some()
+        // A misspelled target must be visible to the parser. In particular,
+        // never turn "7米转xyz" into the apparently valid number 7.
+        || word.find(['转', '换']).is_some_and(|at| {
+            let (left, tail) = word.split_at(at);
+            (Unit::parse(left).is_some() || split_scaled_unit(left).is_some())
+                && crate::engine::CONVERSIONS.iter().any(|k| tail.starts_with(k))
+        })
 }
 
 // Paste and format both consume a label or formula verbatim. Use the same
@@ -229,14 +238,13 @@ pub fn paste<'a>(text: &str, variables: impl Iterator<Item = &'a str>) -> String
                 let word = &rest[..end];
                 let left = code[..code.len() - rest.len()].trim_end();
                 let right = rest[end..].trim_start();
-                if word.is_ascii()
-                    && right.len() < rest.len() - end
+                if right.len() < rest.len() - end
                     && right.starts_with(|c: char| c.is_ascii_alphabetic())
                 {
                     let n = right
                         .find(|c: char| !c.is_ascii_alphabetic())
                         .unwrap_or(right.len());
-                    if Unit::parse(&format!("{word} {}", &right[..n])).is_some() {
+                    if crate::engine::unit_phrase(word, &right[..n]).is_some() {
                         let consumed = rest.len() - right.len() + n;
                         result.push_str(&rest[..consumed]);
                         rest = &rest[consumed..];
@@ -299,6 +307,7 @@ pub fn operator_input(prefix: &str, c: char, spaces: bool) -> String {
             .next()
             .unwrap_or("");
         let unit = split_conversion(word).map_or(word, |(_, _, target)| target);
+        let unit = split_scaled_unit(unit).map_or(unit, |(_, suffix)| suffix);
         if !prefix[..prefix.len() - word.len()].ends_with('@')
             && Unit::parse(unit).is_some_and(|u| u.family() == Family::Distance)
         {
@@ -417,9 +426,55 @@ pub fn compact(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paste_and_format_keep_every_unit_alias() {
+        use crate::engine::{LineResult, evaluate_document};
+        for &unit in Unit::ALL {
+            for alias in unit.aliases() {
+                let source = format!("1 {alias}");
+                let pasted = paste(&source, std::iter::empty());
+                let committed = formatted(&pasted, true, true);
+                for text in [&source, &pasted, &committed] {
+                    let result = evaluate_document(text);
+                    assert!(
+                        matches!(result.as_slice(), [LineResult::Value(v)] if v.unit == Some(unit) && v.amount == 1.),
+                        "{source:?} -> {text:?}: expected 1 {unit:?}, got {result:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn compact_unit_conversions_survive_smart_paste() {
+        use crate::engine::{LineResult, evaluate_document};
+        for bad in ["7米转xyz", "1万公里换算为xyz", "10万元转错别字"] {
+            assert_eq!(paste(bad, std::iter::empty()), bad);
+            assert!(matches!(evaluate_document(bad)[0], LineResult::Error(_)));
+        }
+        for &unit in Unit::ALL {
+            let base = unit.base_unit().symbol();
+            for alias in unit.aliases() {
+                let source = format!("7{base}转{alias}=转{base}");
+                let pasted = paste(&source, std::iter::empty());
+                let result = evaluate_document(&pasted);
+                assert_eq!(normalize(&source), pasted);
+                assert!(
+                    matches!(result.as_slice(), [LineResult::Value(v)] if v.unit == Some(unit.base_unit()) && v.amount == 7.),
+                    "{source} -> {pasted}: {result:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn mixed_text() {
         for src in [
+            "2百万元",
+            "2百万元转元",
+            "1万公里/小时",
+            "3.8万美元",
             "0xFF + 0b101",
             "dec(0o17)",
             "1 nautical mile as km",
@@ -505,6 +560,7 @@ mod tests {
         assert_eq!(formatted("50km/h + 1", true, true), "50km/h + 1");
         for line in [
             "12 nmi/h + 1",
+            "1万公里/小时",
             "2海里/小时",
             "1 kn 转 ft/s",
             "1节转英里/小时",

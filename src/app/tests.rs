@@ -313,6 +313,60 @@ fn enter_splits_at_a_unicode_caret_without_carrying_or_overwriting() {
 }
 
 #[test]
+fn enter_at_line_end_reuses_whitespace_without_changing_the_document() {
+    for blank in ["", "  ", "\t　"] {
+        let doc = format!("甲=3\n{blank}\n甲+2");
+        let mut t = UiTest::new(&doc);
+        t.app.set_cursor(&t.ctx, 3);
+        t.key(Key::Enter, Modifiers::NONE);
+        assert_eq!(t.app.document, doc);
+        assert_eq!(t.app.caret, 4);
+        assert_eq!(t.app.selection, 4..4);
+        assert!(t.app.dirty.is_none());
+        assert_eq!(t.app.history.len(), 1);
+    }
+}
+
+#[test]
+fn enter_at_line_end_inserts_before_occupied_row_and_undo_restores_it() {
+    for live in [true, false] {
+        let mut t = UiTest::new("甲=3\n甲+2");
+        t.app.settings.live = live;
+        t.app.book.locks.insert(1);
+        t.app.set_cursor(&t.ctx, 3);
+        t.key(Key::Enter, Modifiers::NONE);
+        assert_eq!(t.app.document, "甲=3\n\n甲+2");
+        assert_eq!(t.app.caret, 4);
+        assert_eq!(t.app.selection, 4..4);
+        assert_eq!(t.app.book.rows[2].labels, ["5"]);
+        assert!(t.app.book.locks.contains(&2));
+        assert_eq!(t.app.history.len(), 1);
+        t.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(t.app.document, "甲=3\n甲+2");
+        assert_eq!(t.app.caret, 3);
+        assert!(t.app.book.locks.contains(&1));
+    }
+}
+
+#[test]
+fn enter_before_a_folded_group_keeps_its_body_hidden() {
+    let mut t = UiTest::new("甲=3\n--- [乙]\n2+3");
+    let frame = t.frame(vec![], Modifiers::NONE);
+    t.click(label_center(&frame, "乙"));
+    for _ in 0..34 {
+        t.run(vec![], Modifiers::NONE);
+    }
+    assert!(t.app.groups.hidden(2));
+    t.app.settings.spacing = true;
+    t.app.set_cursor(&t.ctx, 3);
+    t.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(t.app.document, "甲 = 3\n\n--- [乙]\n2+3");
+    assert_eq!(t.app.caret, 6);
+    assert!(!t.app.groups.hidden(1));
+    assert!(t.app.groups.hidden(3));
+}
+
+#[test]
 fn enter_in_the_middle_blank_row_inserts_without_replacing_the_following_row() {
     for live in [true, false] {
         let mut t = UiTest::new("甲=3\n\n甲+2");
@@ -640,6 +694,68 @@ fn label_center(frame: &egui::FullOutput, label: &str) -> egui::Pos2 {
             _ => None,
         })
         .unwrap_or_else(|| panic!("missing label {label}"))
+}
+
+#[test]
+fn constant_conflict_warns_only_for_edited_assignments_in_either_mode() {
+    for live in [true, false] {
+        let mut t = UiTest::new("pi=9\n");
+        t.app.settings.live = live;
+        t.text("圆周率=3");
+        let frame = t.frame(vec![], Modifiers::NONE);
+        let notice = label_center(&frame, "「圆周率」是常量，请更换变量名");
+        assert!(notice.y > 620.);
+        let (_, since) = t.app.constant_alert.as_mut().unwrap();
+        *since -= Duration::from_secs(5);
+        t.run(vec![], Modifiers::NONE);
+        assert!(t.app.constant_alert.is_none());
+        t.key(Key::A, Modifiers::COMMAND);
+        t.event(Event::Paste("[备注] π=4\n3+2".to_owned()));
+        assert_eq!(t.app.constant_alert.as_ref().unwrap().0, "π");
+        t.key(Key::A, Modifiers::COMMAND);
+        t.text("周长=2*pi");
+        assert!(t.app.constant_alert.is_none());
+    }
+    for s in ["π", "PI", "pi", "自然常数", "e", "tau", "τ", "ｐｉ"] {
+        assert!(crate::engine::constant_assignment(&format!("【说明】 {s} ＝ 42")).is_some());
+    }
+    for s in [
+        "@pi=4",
+        "π值=3",
+        "3 // pi=4",
+        "[pi=4] 3",
+        "$pi=3$ 1",
+        "e*2=+2",
+    ] {
+        assert!(crate::engine::constant_assignment(s).is_none(), "{s}");
+    }
+}
+
+#[test]
+fn title_pin_and_footer_search_are_operable_without_editing_the_document() {
+    let mut t = UiTest::new("3+4");
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let pin = label_center(&frame, "置顶");
+    let settings = label_center(&frame, "设置");
+    let functions = label_center(&frame, "ƒx  函数速查");
+    assert!(pin.y < 65. && settings.y > 620. && settings.x < functions.x);
+    t.click(pin);
+    assert!(t.app.settings.pin && !t.app.show_settings);
+    t.click(functions);
+    assert!(t.app.show_functions);
+    t.text("正弦");
+    assert_eq!(t.app.function_filter, "正弦");
+    let frame = t.frame(vec![], Modifiers::NONE);
+    assert!(label_center(&frame, "搜索").y < label_center(&frame, "sin").y);
+    t.click(label_center(&frame, "清空"));
+    assert!(t.app.function_filter.is_empty());
+    t.text("AVG");
+    let frame = t.frame(vec![], Modifiers::NONE);
+    label_center(&frame, "avg");
+    assert_eq!(t.app.document, "3+4");
+    t.click(functions);
+    t.click(settings);
+    assert!(t.app.show_settings && !t.app.show_functions);
 }
 
 #[test]

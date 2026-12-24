@@ -376,6 +376,26 @@ impl Unit {
         )
     }
 
+    /// Implicit unit for a bare number added to this quantity.
+    pub fn base_unit(self) -> Self {
+        match self.family() {
+            Family::Currency if self.is_cny() => Self::Yuan,
+            Family::Currency => self,
+            Family::Time => Self::Second,
+            Family::Distance => Self::Meter,
+            Family::Weight => Self::Gram,
+            Family::Speed => Self::Mps,
+            Family::Area => Self::SquareMeter,
+            Family::Volume => Self::CubicMeter,
+        }
+    }
+
+    /// Display a mixed sum in the explicit unit, except for CNY totals
+    /// where the consistent convention is to show yuan.
+    pub(crate) fn mixed_unit(self) -> Self {
+        if self.is_cny() { Self::Yuan } else { self }
+    }
+
     pub fn compatible(self, other: Self) -> bool {
         self.family() == other.family()
             && (self.family() != Family::Currency
@@ -388,7 +408,31 @@ impl Unit {
 mod tests {
     use super::Unit;
     use crate::engine::{LineResult, evaluate_document};
+    use num_traits::One;
     use std::collections::HashSet;
+
+    #[test]
+    fn bare_addends_match_explicit_base_quantities_for_every_unit() {
+        let evaluate = |input: &str| match evaluate_document(input).pop().unwrap() {
+            LineResult::Value(value) => value,
+            result => panic!("{input}: {result:?}"),
+        };
+        for &unit in Unit::ALL {
+            let base = unit.base_unit();
+            assert!(unit.compatible(base), "{unit:?}");
+            assert!(base.factor().is_one(), "{unit:?}");
+            let quantity = format!("3 {}", unit.symbol());
+            let plain = format!("2 {}", base.symbol());
+            let target = if unit.is_cny() { Unit::Yuan } else { unit };
+            for (mixed, explicit) in [
+                (format!("{quantity}+2"), format!("{quantity}+{plain}")),
+                (format!("2-{quantity}"), format!("{plain}-{quantity}")),
+            ] {
+                let expected = evaluate(&explicit).convert(target).unwrap();
+                assert_eq!(evaluate(&mixed), expected, "{mixed}");
+            }
+        }
+    }
 
     #[test]
     fn completion_aliases_are_unique_and_parseable() {

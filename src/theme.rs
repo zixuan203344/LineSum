@@ -2,12 +2,15 @@
 //! matching editor background, not reused between light and dark canvases.
 use eframe::egui::{self, Color32};
 
+// The original ten entries are stored as fixed-length tuples in user settings.
+// Keep their wire format stable when adding separately stored colors.
 pub type Palette = [[u8; 3]; 10];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub name: &'static str,
     pub syntax: Palette,
+    pub global_variable: [u8; 3],
     pub accent: Color32,
     pub muted: Color32,
     pub ink: Color32,
@@ -35,6 +38,7 @@ pub const THEMES: [Theme; 6] = [
         muted: rgb(0x97a8c0),
         error: rgb(0xfa8e93),
         lock: rgb(0xffdb71),
+        global_variable: [198, 235, 128],
         syntax: [
             [212, 218, 230],
             [240, 193, 123],
@@ -58,6 +62,7 @@ pub const THEMES: [Theme; 6] = [
         muted: rgb(0x93b7ca),
         error: rgb(0xff9097),
         lock: rgb(0xffde83),
+        global_variable: [255, 157, 94],
         syntax: [
             [214, 233, 249],
             [105, 223, 250],
@@ -81,6 +86,7 @@ pub const THEMES: [Theme; 6] = [
         muted: rgb(0xc7ae93),
         error: rgb(0xff9891),
         lock: rgb(0xffdf88),
+        global_variable: [201, 163, 255],
         syntax: [
             [242, 228, 206],
             [255, 203, 99],
@@ -104,6 +110,7 @@ pub const THEMES: [Theme; 6] = [
         muted: rgb(0x50647c),
         error: rgb(0xac2041),
         lock: rgb(0x885207),
+        global_variable: [0, 111, 129],
         syntax: [
             [31, 48, 72],
             [147, 65, 2],
@@ -127,6 +134,7 @@ pub const THEMES: [Theme; 6] = [
         muted: rgb(0x45645b),
         error: rgb(0xa52236),
         lock: rgb(0x795009),
+        global_variable: [73, 98, 0],
         syntax: [
             [30, 54, 45],
             [128, 68, 0],
@@ -150,6 +158,7 @@ pub const THEMES: [Theme; 6] = [
         muted: rgb(0x715f4b),
         error: rgb(0xab2237),
         lock: rgb(0x7e5000),
+        global_variable: [0, 113, 107],
         syntax: [
             [59, 50, 39],
             [149, 60, 7],
@@ -234,8 +243,10 @@ mod tests {
         for t in THEMES {
             let bg = luminance(t.ink);
             let syntax = t.syntax.map(|[r, g, b]| Color32::from_rgb(r, g, b));
+            let [r, g, b] = t.global_variable;
             for fg in syntax
                 .into_iter()
+                .chain([Color32::from_rgb(r, g, b)])
                 .chain([t.accent, t.muted, t.lock, t.error])
             {
                 let lum = luminance(fg);

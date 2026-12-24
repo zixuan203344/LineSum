@@ -295,6 +295,12 @@ impl Notebook {
     /// Compare line boundaries before changing anything, so a rejected edit
     /// leaves the original document, locks, and evaluation cache intact.
     pub fn edit(&mut self, text: &str) -> bool {
+        self.edit_range(text).is_some()
+    }
+
+    /// Rows with changed source, excluding the unchanged suffix that only
+    /// needs recalculation. None means the edit would have broken a lock.
+    pub(crate) fn edit_range(&mut self, text: &str) -> Option<Range<usize>> {
         let mut lines = text.split('\n').peekable();
         let mut first = 0;
         while let (Some(row), Some(&line)) = (self.rows.get(first), lines.peek()) {
@@ -305,7 +311,7 @@ impl Notebook {
             first += 1;
         }
         if first == self.rows.len() && lines.peek().is_none() {
-            return true;
+            return Some(first..first);
         }
         let rest: Vec<_> = lines.collect();
         let unchanged = self.rows[first..]
@@ -325,7 +331,7 @@ impl Notebook {
             .range(first..old_end)
             .any(|&i| new_end < old_end || changed[i - first].trim().is_empty())
         {
-            return false;
+            return None;
         }
         if !self.rows.is_empty() && old_end != new_end {
             let moved = self.locks.split_off(&old_end);
@@ -370,7 +376,7 @@ impl Notebook {
         if cache.as_ref().is_some_and(|last| first < last.row) {
             *cache = None;
         }
-        true
+        Some(first..new_end)
     }
 
     pub fn sum(&self) -> Result<Value, String> {

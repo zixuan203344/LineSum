@@ -15,6 +15,51 @@ fn check(cases: &[(&str, &str)]) {
 }
 
 #[test]
+fn compact_conversions_round_trip_all_unit_symbols_and_chinese_names() {
+    for &unit in Unit::ALL {
+        for &target in Unit::ALL.iter().filter(|u| unit.compatible(**u)) {
+            let expression = format!(
+                "7{}转{}=转{}",
+                unit.symbol(),
+                target.label_zh(),
+                unit.symbol()
+            );
+            let result = value(&expression);
+            assert_eq!(result.unit, Some(unit), "{expression}");
+            assert_eq!(result.amount, 7., "{expression}");
+        }
+    }
+}
+
+#[test]
+fn mixed_aggregates_share_the_addition_rules() {
+    check(&[
+        ("sum(11,000; 60,000; 200万元)", "2071000元"),
+        ("sum(2万元; 0.75; 3角)", "20001.05元"),
+        ("avg(1公里; 500)", "0.75公里"),
+        ("min(500; 1公里; 600米)", "0.5公里"),
+        ("max(1小时; 7200)", "2小时"),
+        ("sum(3千克; 200; 1斤)", "3.7千克"),
+        ("sum(3万; 1角; 1分)", "30000.11元"),
+        ("sum(1万元; 1元)", "1.0001万元"),
+        ("sum(1升; 0.001)", "2升"),
+        ("@路程=1公里+500\n---\n@路程/30分钟 转 km/h", "3 km/h"),
+    ]);
+    for bad in [
+        "max(1元; 2米)",
+        "sum(15; 30欧元; 10美元)",
+        "3美元 / 4欧元",
+        "1万元 × 1元",
+        "1吨+20+4时",
+    ] {
+        assert!(
+            matches!(evaluate_document(bad)[0], LineResult::Error(_)),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn both_display_labels_round_trip_for_every_unit() {
     for &unit in Unit::ALL {
         for label in [unit.label(), unit.label_zh()] {
@@ -31,6 +76,10 @@ fn mixed_language_length_conversions() {
         ("1海里转km", "1.852 km"),
         ("2 nmi 转 米", "3704 m"),
         ("1 nautical mile as 公里", "1.852 km"),
+        ("1852米转nautical miles", "1海里"),
+        ("航距=1852m\n航距转nautical mile", "1海里"),
+        ("1m²转square feet=转平方米", "1平方米"),
+        ("1升转us gallon=转mL", "1000毫升"),
         ("9260米 to Nautical Miles", "5 nmi"),
         ("1英里 as metres", "1609.344 米"),
         ("1 mile 转 码", "1760 yd"),

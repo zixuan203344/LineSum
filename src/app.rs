@@ -48,7 +48,7 @@ pub(crate) struct Settings {
     smart_paste: bool,
     autocomplete: bool,
     history_open: bool,
-    pin: bool,
+    pub(crate) pin: bool,
     close_minimizes: bool,
     update_on_start: bool,
     opacity: u8,
@@ -126,6 +126,7 @@ pub struct NotebookApp {
     book: Notebook,
     dirty: Option<Instant>,
     status: Option<(String, Instant)>,
+    constant_alert: Option<(String, Instant)>,
     pub(crate) settings: Settings,
     pub(crate) pending: Option<Command>,
     pub(crate) show_settings: bool,
@@ -184,6 +185,7 @@ impl NotebookApp {
             files: Default::default(),
             dirty: None,
             status: None,
+            constant_alert: None,
             pending: None,
             show_settings: false,
             settings_viewport: None,
@@ -256,11 +258,21 @@ impl NotebookApp {
         self.hover = None;
         self.preview = None;
         self.candidates.clear();
-        if !self.book.edit(&self.document) {
+        let Some(edited) = self.book.edit_range(&self.document) else {
             self.document = self.book.original();
             self.set_status("已保护锁定行，请先解锁再删除");
             self.set_cursor(ctx, self.caret.min(self.book.chars));
             return false;
+        };
+        // Check only changed lines, including a pasted block. Do not replay
+        // old diagnostics when a dependency further up the page changes.
+        if !self.ime {
+            let conflict = self.book.rows[edited]
+                .iter()
+                .find_map(|row| crate::engine::constant_assignment(&row.source));
+            if conflict.as_ref() != self.constant_alert.as_ref().map(|(name, _)| name) {
+                self.constant_alert = conflict.map(|name| (name, Instant::now()));
+            }
         }
         self.search.invalidate();
         if self.groups.has_folds() {

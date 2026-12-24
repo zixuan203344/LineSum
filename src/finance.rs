@@ -10,7 +10,8 @@ use crate::engine::{
     normalize_char, remove_thousands_separators,
 };
 
-/// Unlike ordinary expressions, a ledger must not silently discard incompatible units.
+/// Reuse the engine's dimension checks and bare-addend rule. Ledgers
+/// also normalize CNY to yuan even when no bare addends occur.
 pub fn total<'a>(values: impl Iterator<Item = &'a Value>) -> Result<Value, String> {
     let mut sum: Option<Value> = None;
     for value in values {
@@ -21,18 +22,11 @@ pub fn total<'a>(values: impl Iterator<Item = &'a Value>) -> Result<Value, Strin
         if next.unit.is_some_and(Unit::is_cny) {
             next = next.convert(Unit::Yuan)?;
         }
-        let Some(mut acc) = sum else {
-            sum = Some(next);
-            continue;
-        };
-        match (acc.unit, next.unit) {
-            (u, v) if u == v => (),
-            (None, Some(Unit::Yuan)) | (Some(Unit::Yuan), None) => acc.unit = Some(Unit::Yuan),
-            (Some(u), Some(v)) if u.compatible(v) => next = next.convert(u)?,
-            _ => return Err("单位不兼容，未合计。请先统一单位或币种".into()),
-        }
-        acc.amount = acc.amount + next.amount;
-        sum = Some(acc);
+        sum = Some(match sum {
+            None => next,
+            Some(acc) => crate::engine::arithmetic(acc, next, '+')
+                .map_err(|_| "单位不兼容，未合计。请先统一单位或币种")?,
+        });
     }
     sum.ok_or_else(|| "没有可合计的结果".into())
 }
@@ -514,6 +508,9 @@ mod tests {
         assert_eq!(total(numbers.iter()).unwrap(), value("1"));
         let lengths = [value("100 cm"), value("1 m")];
         assert_eq!(total(lengths.iter()).unwrap(), value("200 cm"));
+        for rows in [["1公里", "500"], ["500", "1公里"]] {
+            assert_eq!(total(rows.map(value).iter()).unwrap(), value("1.5公里"));
+        }
     }
 
     #[test]
@@ -522,7 +519,7 @@ mod tests {
         for (a, b) in [
             ("$1", "1元"),
             ("1 m", "1 kg"),
-            ("1", "1 m"),
+            ("1美元", "2欧元"),
             ("1", "1/0"),
             ("1", "0/0"),
         ] {
