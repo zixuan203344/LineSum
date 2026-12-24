@@ -20,17 +20,20 @@ pub enum Number {
     NaN,
 }
 
+// The parser and the editor agree on which commas are grouping marks.
+// Keep e.g. "1,5" and "0,125" as decimal fractions.
+fn grouped_integer(source: &str) -> bool {
+    let integer = source.split_once('.').map_or(source, |(i, _)| i);
+    integer.split_once(',').is_some_and(|(first, rest)| {
+        (1..=3).contains(&first.len())
+            && !first.starts_with('0')
+            && rest.split(',').all(|group| group.len() == 3)
+    })
+}
+
 impl Number {
     fn parse_decimal(source: &str) -> Result<Self, String> {
-        // In financial text, a valid thousands group takes precedence over
-        // decimal comma. Keep e.g. "1,5" and "0,125" as decimal fractions.
-        let integer = source.split_once('.').map_or(source, |(i, _)| i);
-        let grouped = integer.split_once(',').is_some_and(|(first, rest)| {
-            (1..=3).contains(&first.len())
-                && !first.starts_with('0')
-                && rest.split(',').all(|group| group.len() == 3)
-        });
-        let normalized = if grouped {
+        let normalized = if grouped_integer(source) {
             if source
                 .split_once('.')
                 .is_some_and(|(_, fraction)| fraction.contains(','))
@@ -386,6 +389,46 @@ pub fn evaluate_row_with_angle(
     vars: &mut HashMap<String, Value>,
     angle: Angle,
 ) -> EvaluatedLine {
+    evaluate_with_grouping(line, vars, angle, None)
+}
+
+/// Character offsets relative to the original row, never the saved text itself.
+#[derive(Default)]
+pub(crate) struct GroupingMarks {
+    pub(crate) insert: Vec<usize>,
+    pub(crate) hide: Vec<usize>,
+}
+
+impl GroupingMarks {
+    // Decimal tokens are normalized to ASCII, so byte and character indices
+    // agree even when the user typed full-width digits or punctuation.
+    fn decimal(&mut self, start: usize, token: &str) {
+        if token.contains(',') {
+            if grouped_integer(token) {
+                self.hide
+                    .extend(token.match_indices(',').map(|(i, _)| start + i));
+            }
+        } else if !token.starts_with('0') {
+            let digits = token.find('.').unwrap_or(token.len());
+            if digits > 3 {
+                let first = (digits - 1) % 3 + 1;
+                self.insert
+                    .extend((start + first..start + digits).step_by(3));
+            }
+        }
+    }
+}
+
+pub(crate) fn evaluate_with_grouping(
+    line: &str,
+    vars: &mut HashMap<String, Value>,
+    angle: Angle,
+    mut grouping: Option<&mut GroupingMarks>,
+) -> EvaluatedLine {
+    if let Some(marks) = &mut grouping {
+        marks.insert.clear();
+        marks.hide.clear();
+    }
     let mut row = EvaluatedLine {
         result: LineResult::Blank,
         name: None,
@@ -397,16 +440,16 @@ pub fn evaluate_row_with_angle(
         if row.separator {
             return Ok(());
         }
-        let (code, labels_ok) = strip_annotations(line);
+        let mut gaps = Vec::new();
+        let (code, labels_ok) = strip_annotations(line, grouping.as_ref().map(|_| &mut gaps));
         if !labels_ok {
             return Err("Unmatched label bracket".into());
         }
-        let code = code.trim();
-        if code.is_empty() {
+        if code.trim().is_empty() {
             return Ok(());
         }
         let mut parser = Parser {
-            tokens: lex(code)?,
+            tokens: lex(&code, grouping.as_deref_mut(), &gaps)?,
             pos: 0,
             vars,
             depth: 0,
@@ -428,18 +471,21 @@ pub fn evaluate_row_with_angle(
 /// Extract only the user's expression. Never concatenate adjacent numeric
 /// fragments when removing a label: 1[note]2 is not the number 12.
 pub fn expression_only(line: &str) -> String {
-    strip_annotations(line).0
+    strip_annotations(line, None).0
 }
 
-fn strip_annotations(line: &str) -> (String, bool) {
+/// Each gap records (code character offset, cumulative omitted characters).
+/// Rows without labels or formulas need no offset table allocation.
+fn strip_annotations(line: &str, mut gaps: Option<&mut Vec<(usize, usize)>>) -> (String, bool) {
     let mut code = String::with_capacity(line.len());
-    let mut chars = line.char_indices().peekable();
+    let mut chars = line.char_indices().enumerate().peekable();
     let mut math = inline_math::spans(line).peekable();
+    let mut written = 0;
     let mut skip = 0;
     let mut depth = 0usize;
     let mut valid = true;
     let mut separated = false;
-    while let Some((i, c)) = chars.next() {
+    while let Some((pos, (i, c))) = chars.next() {
         if i < skip {
             continue;
         }
@@ -458,7 +504,7 @@ fn strip_annotations(line: &str) -> (String, bool) {
             '#' => break,
             '/' if chars
                 .peek()
-                .is_some_and(|&(_, next)| normalize_char(next) == '/') =>
+                .is_some_and(|&(_, (_, next))| normalize_char(next) == '/') =>
             {
                 break;
             }
@@ -466,11 +512,18 @@ fn strip_annotations(line: &str) -> (String, bool) {
                 let joins_token = |c: char| {
                     c.is_alphanumeric() || matches!(normalize_char(c), '_' | '@' | '.' | ',' | '/')
                 };
-                if separated && joins_token(c) && code.ends_with(joins_token) {
-                    code.push(' ');
+                if separated {
+                    if joins_token(c) && code.ends_with(joins_token) {
+                        code.push(' ');
+                        written += 1;
+                    }
+                    if let Some(gaps) = &mut gaps {
+                        gaps.push((written, pos - written));
+                    }
                 }
                 separated = false;
                 code.push(c);
+                written += 1;
             }
         }
     }
@@ -875,8 +928,14 @@ pub(crate) fn argument_delimiters(chars: impl Iterator<Item = char>) -> impl Ite
     flags.into_iter()
 }
 
-fn lex(input: &str) -> Result<Vec<Token>, String> {
+fn lex(
+    input: &str,
+    mut grouping: Option<&mut GroupingMarks>,
+    gaps: &[(usize, usize)],
+) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = input.chars().map(normalize_char).collect();
+    let mut gaps = gaps.iter().copied().peekable();
+    let mut omitted = 0;
     let starts_name = |c: char| c.is_alphabetic() || c == '_';
     let mut out = Vec::new();
     // A comma is a separator only at the direct argument level of a
@@ -959,7 +1018,16 @@ fn lex(input: &str) -> Result<Vec<Token>, String> {
                     }
                 }
                 let s: String = chars[start..i].iter().collect();
-                Token::Number(Number::parse_decimal(&s)?)
+                let number = Number::parse_decimal(&s)?;
+                if let Some(marks) = grouping.as_mut()
+                    && s.len() >= 4
+                {
+                    while let Some((_, count)) = gaps.next_if(|&(at, _)| at <= start) {
+                        omitted = count;
+                    }
+                    marks.decimal(start + omitted, &s);
+                }
+                Token::Number(number)
             }
             // The sigil belongs to the name, so @rate and rate never alias.
             c if starts_name(c) || c == '@' && chars.get(i).copied().is_some_and(starts_name) => {

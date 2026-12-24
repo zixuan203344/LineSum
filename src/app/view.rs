@@ -53,7 +53,7 @@ const WRAP_INDENT: f32 = 20.;
 pub(super) fn notebook_layout(
     fonts: &egui::text::Fonts,
     job: egui::text::LayoutJob,
-) -> Arc<egui::Galley> {
+) -> egui::Galley {
     let scale = fonts.pixels_per_point();
     let mut galley = egui::epaint::text::layout(&mut fonts.lock().fonts, Arc::new(job));
     let mut continuation = false;
@@ -83,7 +83,7 @@ pub(super) fn notebook_layout(
         visuals.mesh_bounds = visuals.mesh.calc_bounds();
         galley.mesh_bounds = galley.mesh_bounds.union(visuals.mesh_bounds);
     }
-    Arc::new(galley)
+    galley
 }
 
 fn highlight_rect(
@@ -156,6 +156,9 @@ impl NotebookApp {
                     f32::INFINITY
                 };
                 let cache = &mut self.galley;
+                let grouping = &mut self.grouping;
+                let show_grouping = self.settings.grouping;
+                let book = &self.book;
                 let wrapped = &mut self.wrapped_lines;
                 let overflow = !wrap && cache.as_ref().is_some_and(|g| g.size().x > text_width);
                 let groups = &self.groups;
@@ -168,9 +171,12 @@ impl NotebookApp {
                 .then_some(self.caret);
                 let locks = &self.book.locks;
                 let mut layout = |ui: &Ui, text: &str, _width: f32| {
-                    if let Some(old) = cache.as_ref()
+                    let same_text = cache.as_ref().is_some_and(|g| g.text() == text);
+                    let regroup = grouping.refresh(book, show_grouping, text, same_text);
+                    if same_text
+                        && !regroup
+                        && let Some(old) = cache.as_ref()
                         && old.job.wrap.max_width == wrap_width
-                        && old.text() == text
                     {
                         return old.clone();
                     }
@@ -179,12 +185,13 @@ impl NotebookApp {
                     job.wrap.max_width = wrap_width;
                     formulas.prepare(ui, &mut job, appearance, edit_position, peek);
                     appearance.fonts.style_job(&mut job);
-                    let mut galley = ui.fonts(|f| notebook_layout(f, job));
+                    let mut galley = ui.fonts(|f| grouping.layout(f, job));
                     if let Some(adjusted) = formulas.wrap_slots(&galley, true) {
-                        galley = ui.fonts(|f| notebook_layout(f, adjusted));
+                        galley = ui.fonts(|f| grouping.layout(f, adjusted));
                         formulas.wrap_slots(&galley, false);
                     }
                     wrapped.rebuild(&galley);
+                    let galley = Arc::new(galley);
                     *cache = Some(galley.clone());
                     galley
                 };

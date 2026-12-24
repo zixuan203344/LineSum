@@ -989,6 +989,113 @@ fn title_settings_and_pin_and_footer_search_work_without_editing_the_document() 
 }
 
 #[test]
+fn grouping_switch_updates_existing_rows_without_editing_the_document() {
+    let source = "1234567.89元\n1,234,567.89元\nmax(1,234)\n1234567+";
+    let mut t = UiTest::new(source);
+    let widths = |t: &UiTest| {
+        let g = t.app.galley.as_ref().unwrap();
+        assert_eq!(g.text(), source);
+        for (row, line) in g.rows.iter().zip(source.lines()) {
+            assert_eq!(row.text(), line);
+        }
+        g.rows.iter().map(|r| r.rect.width()).collect::<Vec<_>>()
+    };
+    let before = widths(&t);
+    assert_eq!(before[0], before[1]);
+    let results = t.app.book.rows[0].labels.clone();
+    assert_eq!(results, t.app.book.rows[1].labels);
+    assert!(!results.is_empty());
+    t.select(1, 6);
+    t.app.book.locks.insert(0);
+    t.app.open_settings(&t.ctx);
+    t.run(vec![], Modifiers::NONE);
+    let frame = t.frame(vec![], Modifiers::NONE);
+    t.click(label_center(&frame, "输入与计算"));
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let check = label_center(&frame, "显示千分位");
+    t.click(check);
+    assert!(t.app.settings.grouping);
+    let shown = widths(&t);
+    assert!(shown[0] > before[0]);
+    assert_eq!(shown[0], shown[1]);
+    assert_eq!(shown[2..], before[2..]);
+    t.click(check);
+    assert!(!t.app.settings.grouping);
+    assert_eq!(widths(&t), before);
+    assert_eq!(t.app.book.rows[0].labels, results);
+    assert!(t.app.book.locks.contains(&0));
+    assert_eq!(t.app.selection, 1..6);
+    assert_eq!(t.app.document, source);
+    assert_eq!(t.app.book.original(), source);
+    assert!(t.app.dirty.is_none());
+}
+
+#[test]
+fn grouping_follows_successful_evaluation_in_live_and_manual_modes() {
+    for live in [true, false] {
+        let mut t = UiTest::new("\n");
+        t.app.settings.grouping = true;
+        t.app.settings.live = live;
+        t.select(0, 0);
+        let painted = |t: &UiTest| {
+            t.app.galley.as_ref().unwrap().rows[0]
+                .visuals
+                .glyph_vertex_range
+                .len()
+                / 4
+        };
+        t.text("1234567");
+        assert_eq!(painted(&t), if live { 9 } else { 7 });
+        t.key(Key::Enter, Modifiers::NONE);
+        assert_eq!(t.app.document, "1234567\n");
+        assert_eq!(t.app.history[0].expression, "1234567");
+        assert_eq!(painted(&t), 9);
+        let cached = t.app.galley.clone().unwrap();
+        t.run(vec![], Modifiers::NONE);
+        assert!(Arc::ptr_eq(&cached, t.app.galley.as_ref().unwrap()));
+        t.select(4, 4);
+        t.key(Key::Backspace, Modifiers::NONE);
+        assert_eq!(t.app.document, "123567\n");
+        assert_eq!(t.app.caret, 3);
+        assert_eq!(painted(&t), if live { 7 } else { 6 });
+    }
+}
+
+#[test]
+fn grouping_preserves_wrapping_formula_slots_and_unicode_cursor_offsets() {
+    let line = format!("[费用] {}1 $\\frac{{1234}}{{5678}}$", "1234567+".repeat(12));
+    let source = format!("{line}\n１２，３４５元\n0,125 + 1234 // 2,345");
+    let mut t = UiTest::new(&source);
+    t.app.settings.wrap_expressions = true;
+    for show in [true, false] {
+        t.app.settings.grouping = show;
+        for _ in 0..4 {
+            t.run(vec![], Modifiers::NONE);
+        }
+        assert_eq!(t.app.formulas.rendered(), 1);
+        assert!(t.app.wrapped_lines.range(0).len() > 1);
+        let g = t.app.galley.as_ref().unwrap();
+        assert_eq!(g.text(), source);
+        let mut raw = String::new();
+        for row in &g.rows {
+            raw.push_str(&row.text());
+            if row.ends_with_newline {
+                raw.push('\n');
+            }
+        }
+        assert_eq!(raw, source);
+        let second = t.app.wrapped_lines.range(1).start;
+        assert_eq!(g.rows[second].glyphs[2].advance_width > 0., show);
+        assert_eq!(
+            g.from_ccursor(CCursor::new(line.chars().count() + 1))
+                .rcursor
+                .row,
+            second
+        );
+    }
+}
+
+#[test]
 fn replace_all_is_one_undo_step() {
     let mut t = UiTest::new("1+1\n1+1");
     t.key(Key::F, Modifiers::COMMAND);

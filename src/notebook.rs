@@ -12,8 +12,9 @@ use num_traits::{One, Zero};
 use crate::{
     editor::comment_at,
     engine::{
-        Angle, EvaluatedLine, LineResult, Number, Radix, Unit, Value, error_zh,
-        evaluate_row_with_angle, expression_only, format_rational, is_separator,
+        Angle, EvaluatedLine, GroupingMarks, LineResult, Number, Radix, Unit, Value, error_zh,
+        evaluate_row_with_angle, evaluate_with_grouping, expression_only, format_rational,
+        is_separator,
     },
     finance, inline_math,
 };
@@ -23,6 +24,7 @@ pub struct Row {
     pub source: String,
     pub calculated: Option<EvaluatedLine>,
     pub labels: Vec<String>,
+    grouping: GroupingMarks,
 }
 
 impl Row {
@@ -39,6 +41,18 @@ impl Row {
         match &self.calculated.as_ref()?.result {
             LineResult::Value(value) => Some(value),
             _ => None,
+        }
+    }
+
+    /// Insert before these source characters, or hide the existing grouping
+    /// commas. Pending edits and invalid expressions always show verbatim text.
+    pub(crate) fn grouping_marks(&self, show: bool) -> &[usize] {
+        if self.value().is_none() {
+            &[]
+        } else if show {
+            &self.grouping.insert
+        } else {
+            &self.grouping.hide
         }
     }
 
@@ -71,6 +85,7 @@ pub struct Notebook {
     // Only [0, valid) has been evaluated. Named rows are indexed separately
     // so autocomplete and replay don't scan thousands of ordinary additions.
     valid: usize,
+    grouping_revision: u64,
     assignments: Vec<usize>,
     globals: Vec<usize>,
     // Unlike assignments, boundaries also apply to pending manual edits.
@@ -83,6 +98,11 @@ pub struct Notebook {
 }
 
 impl Notebook {
+    /// Changes only when evaluation updates or invalidates cached display marks.
+    pub(crate) fn grouping_revision(&self) -> u64 {
+        self.grouping_revision
+    }
+
     pub fn index(&self, caret: usize) -> usize {
         self.rows
             .partition_point(|row| row.start <= caret)
@@ -218,7 +238,8 @@ impl Notebook {
         }
         let mut vars = self.scope(self.valid);
         for (i, row) in self.rows[..end].iter_mut().enumerate().skip(self.valid) {
-            let calc = evaluate_row_with_angle(&row.source, &mut vars, self.angle);
+            let calc =
+                evaluate_with_grouping(&row.source, &mut vars, self.angle, Some(&mut row.grouping));
             if let Some(name) = &calc.name {
                 self.assignments.push(i);
                 if name.starts_with('@') {
@@ -229,6 +250,7 @@ impl Notebook {
             row.format(self.precision, self.radix);
         }
         self.valid = end;
+        self.grouping_revision = self.grouping_revision.wrapping_add(1);
         self.preview_cache.get_mut().take();
     }
 
@@ -349,6 +371,7 @@ impl Notebook {
                 source: (*line).to_owned(),
                 calculated: None,
                 labels: Vec::new(),
+                grouping: GroupingMarks::default(),
             }),
         );
         // A changed assignment or ans can affect every subsequent row, even
@@ -365,7 +388,10 @@ impl Notebook {
             row.labels.clear();
         }
         self.chars = start.saturating_sub(1);
-        self.valid = self.valid.min(first);
+        if first < self.valid {
+            self.valid = first;
+            self.grouping_revision = self.grouping_revision.wrapping_add(1);
+        }
         self.assignments
             .truncate(self.assignments.partition_point(|&i| i < self.valid));
         self.globals
@@ -535,6 +561,63 @@ mod tests {
             LineResult::Value(v) => v,
             other => panic!("{source}: {other:?}"),
         }
+    }
+
+    #[test]
+    fn grouping_uses_decimal_tokens_and_original_unicode_offsets() {
+        let line =
+            "  [🙂1,234] @金额1234 = -１２３４５６７。８９元 $x=2,345$ + ３，０００元 // 4,000";
+        let b = book(line);
+        let row = &b.rows[0];
+        let at = |s: &str| line.split_once(s).unwrap().0.chars().count();
+        assert_eq!(row.value(), Some(&value("-1234567.89元+3000元")));
+        assert_eq!(row.grouping_marks(true), [at("２３４"), at("５６７")]);
+        assert_eq!(row.grouping_marks(false), [at("，０００")]);
+        assert_eq!(b.original(), line);
+
+        let line = "max(1,234)+max(2,345;9000)+sqrt(1,024)";
+        let b = book(line);
+        let row = &b.rows[0];
+        assert_eq!(row.value(), Some(&value("9266")));
+        assert_eq!(row.grouping_marks(true), [line.find("000").unwrap()]);
+        assert_eq!(
+            row.grouping_marks(false),
+            [line.find(",345").unwrap(), line.find(",024").unwrap()]
+        );
+
+        let b = book("0x1234 + 0o1234 + 0b1111 + 0,125 + 1234,56 + .123456 + 0001");
+        assert!(b.rows[0].value().is_some());
+        assert!(b.rows[0].grouping_marks(true).is_empty());
+        assert!(b.rows[0].grouping_marks(false).is_empty());
+    }
+
+    #[test]
+    fn grouping_tracks_calculation_not_edits_or_repaints() {
+        let src = "a=1\na+1234+5,678\n9000+2,000+\n--- [1234]\n# 1,234";
+        let mut b = book(src);
+        let rev = b.grouping_revision();
+        let marks = |b: &Notebook| {
+            assert_eq!(b.rows[1].grouping_marks(true), [3]);
+            assert_eq!(b.rows[1].grouping_marks(false), [8]);
+        };
+        marks(&b);
+        assert!(b.edit(src));
+        b.calculate(5);
+        assert_eq!(b.grouping_revision(), rev);
+        for row in &b.rows[2..] {
+            assert!(row.grouping_marks(true).is_empty());
+            assert!(row.grouping_marks(false).is_empty());
+        }
+        assert!(b.edit(&src.replace("a=1", "a=2")));
+        let pending = b.grouping_revision();
+        assert_ne!(pending, rev);
+        assert!(b.rows[1].grouping_marks(true).is_empty());
+        assert!(b.rows[1].grouping_marks(false).is_empty());
+        assert!(b.edit(&src.replace("a=1", "a=3")));
+        assert_eq!(b.grouping_revision(), pending);
+        b.calculate(5);
+        assert_ne!(b.grouping_revision(), pending);
+        marks(&b);
     }
 
     #[test]

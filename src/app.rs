@@ -21,6 +21,7 @@ use std::{
 
 mod actions;
 mod files;
+mod grouping;
 mod groups;
 mod panels;
 mod search;
@@ -161,6 +162,7 @@ pub struct NotebookApp {
     reveal_candidate: bool,
     preview: Option<String>,
     galley: Option<Arc<egui::Galley>>,
+    grouping: grouping::DisplayGrouping,
     wrapped_lines: view::WrappedLines,
     formulas: crate::tex::Formulas,
     groups: groups::Groups,
@@ -219,6 +221,7 @@ impl NotebookApp {
             reveal_candidate: false,
             preview: None,
             galley: None,
+            grouping: Default::default(),
             wrapped_lines: Default::default(),
             formulas: Default::default(),
             groups: Default::default(),
@@ -281,7 +284,7 @@ impl NotebookApp {
         // Check only changed lines, including a pasted block. Do not replay
         // old diagnostics when a dependency further up the page changes.
         if !self.ime {
-            let conflict = self.book.rows[edited]
+            let conflict = self.book.rows[edited.clone()]
                 .iter()
                 .find_map(|row| crate::engine::constant_assignment(&row.source));
             if conflict.as_ref() != self.constant_alert.as_ref().map(|(name, _)| name) {
@@ -301,6 +304,18 @@ impl NotebookApp {
         self.dirty = Some(Instant::now());
         if self.settings.live && !self.ime {
             self.book.calculate(self.settings.precision);
+            // TextEdit lays out a keystroke before evaluation. If this edit
+            // needs visual separators, avoid flashing the raw row for a frame.
+            if self.book.rows[edited]
+                .iter()
+                .any(|r| !r.grouping_marks(self.settings.grouping).is_empty())
+                && self
+                    .galley
+                    .as_ref()
+                    .is_some_and(|g| g.text() == self.document)
+            {
+                ctx.request_discard("refresh calculated thousands separators");
+            }
         }
         ctx.request_repaint();
         true

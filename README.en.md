@@ -6,11 +6,13 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.2 for Windows x64
+## Download LineSum v0.1.3 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.2/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.2/LineSum-v0.1.2-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.2)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.3/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.3/LineSum-v0.1.3-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.3)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
+
+**New in v0.1.3:** Toggle **设置 → 输入与计算 → 自动格式 → 显示千分位** to show or hide thousands separators in successfully calculated expressions. The display updates immediately, without changing the results or the text you copy and save.
 
 Windows runs one instance per login session. Launching the executable again restores the existing window from the background, taskbar or tray without moving the caret. For quick entry, enable `F8` under **设置 → 常规 → 快捷键**. It focuses the last blank line or creates one as needed. The completion popup fits up to ten whole suggestions above or below the caret.
 

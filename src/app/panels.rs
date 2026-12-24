@@ -511,6 +511,7 @@ impl NotebookApp {
             });
         let fitted_height = builder.inner_size.unwrap().y - SETTINGS_INSETS;
         let previous = self.settings.appearance.clone();
+        let was_grouping = self.settings.grouping;
         let id = settings_viewport_id();
         let page = ctx.show_viewport_immediate(id, builder, |ctx, class| {
             if class == egui::ViewportClass::Embedded {
@@ -553,6 +554,9 @@ impl NotebookApp {
             }
             Some(panel.inner)
         });
+        if was_grouping != self.settings.grouping {
+            ctx.request_repaint();
+        }
         // Apply shared fonts only after the child has finished using this
         // frame's font atlas, otherwise the parent can draw stale glyphs.
         if !previous.fonts.same_fonts(&self.settings.appearance.fonts) {
@@ -647,7 +651,8 @@ impl NotebookApp {
                     settings_group(ui, "自动格式", |ui| {
                         ui.columns(2, |col| {
                             col[0].checkbox(&mut s.spacing, "运算符自动空格");
-                            col[1].checkbox(&mut s.grouping, "提交时加千分位");
+                            col[1].checkbox(&mut s.grouping, "显示千分位")
+                                .on_hover_text("在已计算成功的算式中显示或隐藏千分位逗号，不改动原文和结果区。");
                             col[0].checkbox(&mut s.wrap_expressions, "自动换行")
                                 .on_hover_text("长算式按输入区宽度折行并缩进，不改变原文、行号或结果");
                         });

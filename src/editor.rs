@@ -328,8 +328,8 @@ pub fn operator_input(prefix: &str, c: char, spaces: bool) -> String {
     format!("{left}{c} ")
 }
 
-/// Apply formatting only when committing a line, never while an IME is composing.
-pub fn formatted(line: &str, spaces: bool, grouping: bool) -> String {
+/// Apply operator spacing on commit. Digit grouping belongs to the display only.
+pub fn formatted(line: &str) -> String {
     if is_separator(line) {
         return line.to_owned();
     }
@@ -338,40 +338,12 @@ pub fn formatted(line: &str, spaces: bool, grouping: bool) -> String {
     let code_len = rest.len();
     let mut math = inline_math::protected(rest).peekable();
     let mut out = String::with_capacity(code.len());
-    let mut depth = 0usize;
     while let Some(c) = rest.chars().next() {
-        if c == '(' {
-            depth += 1;
-        }
-        if c == ')' {
-            depth = depth.saturating_sub(1);
-        }
         let mut n = c.len_utf8();
         if let Some(end) = literal_len(rest, code_len - rest.len(), &mut math) {
             n = end;
             out.push_str(&rest[..n]);
-        } else if grouping && depth == 0 && (c.is_ascii_digit() || matches!(c, '.' | ',')) {
-            n = rest
-                .find(|d: char| !d.is_ascii_digit() && d != '.' && d != ',')
-                .unwrap_or(rest.len());
-            let s = &rest[..n];
-            let digits = s.split('.').next().unwrap();
-            if digits.len() > 3
-                && !s.contains(',')
-                && !digits.starts_with('0')
-                && !out.ends_with(|x: char| x.is_alphabetic() || x == '_')
-            {
-                for (i, c) in digits.chars().enumerate() {
-                    if i > 0 && (digits.len() - i).is_multiple_of(3) {
-                        out.push(',');
-                    }
-                    out.push(c);
-                }
-                out.push_str(&s[digits.len()..]);
-            } else {
-                out.push_str(s);
-            }
-        } else if spaces && binary(c) {
+        } else if binary(c) {
             let insert = operator_input(&out, c, true);
             if insert.ends_with(' ') {
                 while out.ends_with(' ') {
@@ -440,7 +412,7 @@ mod tests {
             for alias in unit.aliases() {
                 let source = format!("1 {alias}");
                 let pasted = paste(&source, std::iter::empty());
-                let committed = formatted(&pasted, true, true);
+                let committed = formatted(&pasted);
                 for text in [&source, &pasted, &committed] {
                     let result = evaluate_document(text);
                     assert!(
@@ -522,16 +494,10 @@ mod tests {
         assert_eq!(comment_at(&line), code.len() + 1);
         assert_eq!(compact(&line), "1234+2");
         assert_eq!(paste(&line, std::iter::empty()), line);
-        assert_eq!(
-            formatted(&line, true, true),
-            format!("1,234 + 2 {formula} // 后面")
-        );
+        assert_eq!(formatted(&line), format!("1234 + 2 {formula} // 后面"));
         assert_eq!(normalize("３＋＄x＋２＄４"), "3+＄x＋２＄4");
         let label = "[费率 $]//x + 1234$] 1000+1";
-        assert_eq!(
-            formatted(label, true, true),
-            "[费率 $]//x + 1234$] 1,000 + 1"
-        );
+        assert_eq!(formatted(label), "[费率 $]//x + 1234$] 1000 + 1");
         assert_eq!(
             paste("苹果 3元 $x=5$", std::iter::empty()),
             "[苹果] 3元 $x=5$"
@@ -545,25 +511,26 @@ mod tests {
         assert_eq!(paste(assignment, std::iter::empty()), assignment);
     }
     #[test]
-    fn whitespace_and_grouping() {
-        assert_eq!(formatted("---", true, true), "---");
-        assert_eq!(formatted("@rate=0.13", true, true), "@rate = 0.13");
-        assert_eq!(formatted("@m/2", true, true), "@m / 2");
+    fn spacing_preserves_number_literals() {
+        assert_eq!(formatted("---"), "---");
+        assert_eq!(formatted("@rate=0.13"), "@rate = 0.13");
+        assert_eq!(formatted("@m/2"), "@m / 2");
         let pasted = "@rate = 0.13\n金额 = $48\n---\n@rate * 200";
         assert_eq!(paste(pasted, std::iter::empty()), pasted);
+        assert_eq!(formatted("pow(1234;2)+0xFFFF"), "pow(1234;2) + 0xFFFF");
         assert_eq!(
-            formatted("pow(1234;2)+0xFFFF", true, true),
-            "pow(1234;2) + 0xFFFF"
+            formatted("1234567.89+1,234,567.89+0,125"),
+            "1234567.89 + 1,234,567.89 + 0,125"
         );
         assert_eq!(
-            formatted(".123456[小[数]1+2]//说明  ", true, true),
+            formatted(".123456[小[数]1+2]//说明  "),
             ".123456[小[数]1+2] //说明  "
         );
         assert_eq!(
-            formatted("开支=-10000.5×2[12+3]//备注。", true, true),
-            "开支 = -10,000.5 * 2[12+3] //备注。"
+            formatted("开支=-10000.5×2[12+3]//备注。"),
+            "开支 = -10000.5 * 2[12+3] //备注。"
         );
-        assert_eq!(formatted("50km/h + 1", true, true), "50km/h + 1");
+        assert_eq!(formatted("50km/h + 1"), "50km/h + 1");
         for line in [
             "12 nmi/h + 1",
             "1万公里/小时",
@@ -571,9 +538,9 @@ mod tests {
             "1 kn 转 ft/s",
             "1节转英里/小时",
         ] {
-            assert_eq!(formatted(line, true, true), line);
+            assert_eq!(formatted(line), line);
         }
-        assert_eq!(formatted("a1234=2345", true, true), "a1234 = 2,345");
+        assert_eq!(formatted("a1234=2345"), "a1234 = 2345");
     }
 
     #[test]
@@ -581,7 +548,7 @@ mod tests {
         let header = "--- [项目1 // 单价=12345×2]";
         let wide = "　－－－ 【 预算 #2 】 ";
         for line in [header, wide] {
-            assert_eq!(formatted(line, true, true), line);
+            assert_eq!(formatted(line), line);
             assert_eq!(compact(line), line);
         }
         assert_eq!(

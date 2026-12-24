@@ -579,12 +579,8 @@ impl NotebookApp {
             self.book.calculate(p);
             return;
         }
-        if self.settings.spacing || self.settings.grouping {
-            let line = editor::formatted(
-                &self.book.rows[i].source,
-                self.settings.spacing,
-                self.settings.grouping,
-            );
+        if self.settings.spacing {
+            let line = editor::formatted(&self.book.rows[i].source);
             if line != self.book.rows[i].source {
                 self.replace(ctx, range, &line);
             }
