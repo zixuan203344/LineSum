@@ -53,6 +53,16 @@ impl UiTest {
     fn text(&mut self, s: &str) {
         self.event(Event::Text(s.into()));
     }
+    fn select(&mut self, anchor: usize, caret: usize) {
+        let mut state = egui::TextEdit::load_state(&self.ctx, editor_id()).unwrap();
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(anchor),
+            CCursor::new(caret),
+        )));
+        state.store(&self.ctx, editor_id());
+        self.run(vec![], Modifiers::NONE);
+        assert_eq!(self.app.selection, anchor.min(caret)..anchor.max(caret));
+    }
     fn key(&mut self, key: Key, modifiers: Modifiers) {
         self.run(
             vec![Event::Key {
@@ -168,6 +178,66 @@ fn locked_source_survives_clear_and_delete() {
     t.app.pending = Some(Command::Clear);
     t.run(vec![], Modifiers::NONE);
     assert_eq!(t.app.document, "\n2");
+}
+
+#[test]
+fn delete_whole_lines_includes_one_separator_and_undo_restores_them() {
+    let source = "6元\n价格=3\n价格*2\n8";
+    for (anchor, caret, expected, position) in [
+        (0, 2, "价格=3\n价格*2\n8", 0),
+        (3, 7, "6元\n价格*2\n8", 3),
+        (8, 3, "6元\n价格*2\n8", 3),
+        (12, 3, "6元\n8", 3),
+        (3, 13, "6元\n8", 3),
+        (13, 14, "6元\n价格=3\n价格*2", 12),
+        (14, 8, "6元\n价格=3", 7),
+        (0, 14, "", 0),
+    ] {
+        let mut t = UiTest::new(source);
+        t.select(anchor, caret);
+        t.key(Key::Delete, Modifiers::NONE);
+        assert_eq!(t.app.document, expected, "selected {anchor} to {caret}");
+        assert_eq!(t.app.selection, position..position);
+        t.key(Key::Z, Modifiers::COMMAND);
+        assert_eq!(t.app.document, source);
+    }
+}
+
+#[test]
+fn delete_partial_selection_or_single_character_never_expands_to_a_row() {
+    let mut t = UiTest::new("22\n商品价格\n88");
+    t.app.set_cursor(&t.ctx, 4);
+    t.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(t.app.document, "22\n商价格\n88");
+    t.select(3, 5);
+    t.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(t.app.document, "22\n格\n88");
+    t.select(6, 3);
+    t.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(t.app.document, "22\n8");
+}
+
+#[test]
+fn delete_whole_wrapped_row_preserves_locks_and_recalculates_following_lines() {
+    let long = "1+".repeat(120) + "1";
+    let mut t = UiTest::new(&format!("3\n{long}\nans+1"));
+    t.app.settings.wrap_expressions = true;
+    t.app.galley = None;
+    t.app.book.locks.insert(2);
+    t.select(2, 2 + long.len());
+    assert!(t.app.wrapped_lines.range(1).len() > 1);
+    t.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(t.app.document, "3\nans+1");
+    assert_eq!(t.app.book.rows[1].labels, ["4"]);
+    assert!(t.app.book.locks.contains(&1));
+    t.key(Key::Z, Modifiers::COMMAND);
+    assert!(t.app.book.locks.contains(&2));
+
+    let mut t = UiTest::new("5\n5");
+    t.app.book.locks.insert(0);
+    t.select(0, 1);
+    t.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(t.app.document, "5\n5");
 }
 
 #[test]
@@ -625,6 +695,7 @@ fn clicking_answer_or_right_line_number_activates_its_expression() {
     assert_eq!(t.app.row(), 2);
     t.click(result);
     assert_eq!(t.app.row(), 0);
+    assert!(t.app.selection.is_empty());
     assert_eq!(t.app.status.as_ref().unwrap().0, "已复制结果");
     let active = t.frame(vec![], Modifiers::NONE);
     assert!(active.shapes.iter().any(|s| {
@@ -639,7 +710,10 @@ fn clicking_answer_or_right_line_number_activates_its_expression() {
     t.click(third[1]);
     assert_eq!(t.app.row(), 2);
     assert_eq!(t.app.caret, t.app.book.chars);
+    assert_eq!(t.app.selection, t.app.book.range(2));
     assert!(t.app.book.locks.is_empty());
+    t.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(t.app.document, "12+9\n---");
 }
 
 #[test]

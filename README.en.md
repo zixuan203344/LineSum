@@ -6,11 +6,15 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.0 for Windows x64
+## Download LineSum v0.1.1 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum-v0.1.0-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.0)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.1/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.1/LineSum-v0.1.1-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.1)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
+
+Click a right-hand line number to select the expression. **Delete** removes whole selected lines, just the selected text for partial selections, or the next character at a caret. **Ctrl+Z** undoes the edit.
+
+While LineSum is running, its Windows tray icon stays available. Click to restore the window, or right-click to show or hide it, toggle always-on-top, open settings, or save and exit. The minimize preference controls only the taskbar button.
 
 ![LineSum main window with expressions on the left and aligned results on the right](assets/screenshots/main.png)
 
@@ -91,7 +95,7 @@ Inline `$...$` spans display common LaTeX math, including fractions, scripts, ro
 
 </details>
 
-The **0.1.1-dev source build** adds an optional updater and consolidates **常规** (General) into three pages. The public v0.1.0 downloads above predate these changes.
+**Version 0.1.1** adds an optional updater and organizes **常规** (General) into three pages. If you are upgrading from v0.1.0, close the app and replace the executable manually.
 
 | Page | Controls |
 | --- | --- |
@@ -126,11 +130,11 @@ Unit names and constants are reserved. Rename variables such as `hours` to `work
 | Volume | m³, L, mL, ft³, US liquid gallons |
 | Weight | kg, g, mg, lb/lbs and long-form names |
 | Speed | `km/h`, `km/hr`, `m/s`, `mph`, `kn`, `ft/s`, `km/s` |
-| Temperature (0.1.1-dev) | `℃`, `°C`, `℉`, `°F`, `K` (lowercase `k` still means a thousand) |
+| Temperature | `℃`, `°C`, `℉`, `°F`, `K` (lowercase `k` still means a thousand) |
 
-In 0.1.1-dev, `100+10%` gives 110 and `100元×13%` gives 13 yuan. Successive percentage increases compound: `100+10%+5%` gives 115.5. Temperature conversions account for offsets: `32°F to °C` gives 0 °C and `100°C to K` gives 373.15 K. Subtracting two temperatures gives the difference in kelvins. Adding absolute temperatures or entering a temperature below absolute zero produces an error.
+`100+10%` gives 110 and `100元×13%` gives 13 yuan. Successive percentage increases compound: `100+10%+5%` gives 115.5. Temperature conversions account for offsets: `32°F to °C` gives 0 °C and `100°C to K` gives 373.15 K. Subtracting two temperatures gives the difference in kelvins. Adding absolute temperatures or entering a temperature below absolute zero produces an error.
 
-In 0.1.1-dev, addition and subtraction interpret bare numbers in the matching base unit: metres, grams, seconds, metres per second, square metres, cubic metres or the relevant currency. For example, `1 km + 500` gives 1.5 km. In mixed CNY expressions the base and display unit is yuan: `11,000 + 60,000 + 200万元` gives 2,071,000 yuan. With explicit units the first unit determines the display. Statistics and document totals follow the same base-unit rules; document totals always normalize CNY to yuan. Incompatible sums, different currencies and unsupported compound units give errors rather than silently discarding units.
+Addition and subtraction interpret bare numbers in the matching base unit: metres, grams, seconds, metres per second, square metres, cubic metres or the relevant currency. For example, `1 km + 500` gives 1.5 km. In mixed CNY expressions the base and display unit is yuan: `11,000 + 60,000 + 200万元` gives 2,071,000 yuan. With explicit units the first unit determines the display. Statistics and document totals follow the same base-unit rules; document totals always normalize CNY to yuan. Incompatible sums, different currencies and unsupported compound units give errors rather than silently discarding units.
 
 The title bar includes the pin toggle. Settings are next to the function search at the bottom right. Each theme has independent colors for local variables, globals and units. Assigning to a constant flashes a warning in the status bar.
 

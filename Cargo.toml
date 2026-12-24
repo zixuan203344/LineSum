@@ -1,6 +1,6 @@
 [package]
 name = "linesum"
-version = "0.1.1-dev"
+version = "0.1.1"
 edition = "2024"
 description = "行算 · A native line-by-line calculation notebook"
 license = "MIT"

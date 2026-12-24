@@ -396,6 +396,7 @@ impl NotebookApp {
         if let Err(error) = self.save_before_switch() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             self.show_settings = false;
             self.settings_viewport = None;

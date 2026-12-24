@@ -395,6 +395,25 @@ impl eframe::App for NotebookApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if let Some(action) = self.desktop.take_tray_action() {
+            use crate::desktop::TrayAction;
+            match action {
+                TrayAction::Hide => {
+                    self.show_settings = false;
+                    self.settings_viewport = None;
+                    crate::desktop::window_command(
+                        ctx,
+                        frame,
+                        egui::ViewportCommand::Visible(false),
+                    );
+                }
+                TrayAction::TogglePin => self.settings.pin = !self.settings.pin,
+                TrayAction::Settings => self.open_settings(ctx),
+                TrayAction::Quit => self.quit_requested = true,
+                TrayAction::Show => {} // handled directly by the native window
+            }
+        }
         // Hide only on the confirmed final frame: hiding when the button
         // is pressed can prevent winit from ever delivering CloseRequested.
         // Hide before the last document write, restoring only on a save error.

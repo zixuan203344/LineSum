@@ -705,10 +705,12 @@ impl NotebookApp {
                             cfg!(windows),
                             egui::Checkbox::new(&mut s.desktop.tray, "最小化到系统托盘"),
                         );
-                        ui.weak(if s.desktop.tray {
-                            "单击托盘图标恢复窗口。"
+                        ui.weak(if !cfg!(windows) {
+                            "系统托盘仅适用于 Windows。"
+                        } else if s.desktop.tray {
+                            "仅留托盘图标，单击恢复，右键打开菜单。"
                         } else {
-                            "保留在任务栏，单击图标恢复窗口。"
+                            "保留任务栏按钮，托盘图标始终显示。"
                         });
                     });
                 });

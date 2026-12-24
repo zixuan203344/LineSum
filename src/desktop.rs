@@ -23,8 +23,7 @@ pub(crate) fn window_command(
                 egui::ViewportCommand::Maximized(true) => Some(SW_MAXIMIZE),
                 egui::ViewportCommand::Maximized(false) => Some(SW_RESTORE),
                 egui::ViewportCommand::Visible(false) => {
-                    // Only sent after eframe has delivered the close event.
-                    // The window stays alive for final persistence and teardown.
+                    // Hide for the tray or after eframe confirms a close.
                     unsafe {
                         ShowWindow(hwnd, SW_HIDE);
                     }
@@ -90,6 +89,10 @@ impl Desktop {
 
 #[cfg(windows)]
 pub use windows::Desktop;
+#[cfg(windows)]
+mod tray;
+#[cfg(windows)]
+pub(crate) use tray::TrayAction;
 
 #[cfg(windows)]
 mod windows {
@@ -112,8 +115,8 @@ mod windows {
                 },
                 Shell::{
                     DefSubclassProc, GetWindowSubclass, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
-                    NIM_DELETE, NOTIFYICONDATAW, RemoveWindowSubclass, SetWindowSubclass,
-                    Shell_NotifyIconW,
+                    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, RemoveWindowSubclass,
+                    SetWindowSubclass, Shell_NotifyIconW,
                 },
                 WindowsAndMessaging::{
                     GWL_STYLE, GetForegroundWindow, GetWindowRect, HICON, ICON_BIG, ICON_SMALL,
@@ -121,16 +124,16 @@ mod windows {
                     RegisterWindowMessageW, SIZE_MINIMIZED, STYLESTRUCT, SW_HIDE, SW_MINIMIZE,
                     SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageW,
                     SetForegroundWindow, ShowWindow, WA_INACTIVE, WINDOWPOS, WM_ACTIVATE, WM_APP,
-                    WM_DISPLAYCHANGE, WM_ENTERSIZEMOVE, WM_GETICON, WM_HOTKEY, WM_LBUTTONUP,
-                    WM_MOUSEMOVE, WM_NCDESTROY, WM_NCMOUSEMOVE, WM_SIZE, WM_STYLECHANGING,
-                    WM_WINDOWPOSCHANGING, WS_VISIBLE,
+                    WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_ENTERSIZEMOVE, WM_GETICON, WM_HOTKEY,
+                    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCDESTROY, WM_NCMOUSEMOVE, WM_RBUTTONUP,
+                    WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WS_VISIBLE,
                 },
             },
         },
         core::w,
     };
 
-    use super::{DesktopSettings, egui};
+    use super::{DesktopSettings, TrayAction, egui, tray};
 
     const ID: usize = 0x4fac;
     const TRAY_CLICK: u32 = WM_APP + 0x4fa;
@@ -142,6 +145,9 @@ mod windows {
     const EDGE: usize = 4;
     const CLIPPED: usize = 8;
     const START_HIDDEN: usize = 16;
+    // Icon lifetime is independent of where minimized windows should go.
+    const MINIMIZE_TO_TRAY: usize = 32;
+    const ATTACHED: usize = 64;
     // Store the physical shadow width alongside the subclass flags.
     const INSET_SHIFT: usize = 8;
 
@@ -196,6 +202,10 @@ mod windows {
     }
 
     impl Desktop {
+        pub(crate) fn take_tray_action(&self) -> Option<TrayAction> {
+            tray::take(self.window?.get() as HWND)
+        }
+
         // Called only at creation. Changing the preference must never hide
         // the window the user is currently interacting with.
         pub(crate) fn request_silent_start(&mut self) {
@@ -238,24 +248,9 @@ mod windows {
             settings: &DesktopSettings,
             inset: u16,
         ) -> Result<(), String> {
-            let mut effective = *settings;
-            if self.start_hidden {
-                // Borrow a tray icon until the first restore. No timer and
-                // no changes to the user's normal minimize preference.
-                self.start_hidden = self
-                    .window
-                    .is_none_or(|id| registered(id.get() as HWND) & START_HIDDEN != 0);
-                effective.tray |= self.start_hidden;
-            }
-            let settings = &effective;
-            let enabled = settings.hotkey || settings.tray || settings.edge;
-            let handle = if enabled {
-                match frame.window_handle().map(|h| h.as_raw()) {
-                    Ok(RawWindowHandle::Win32(window)) => Some(window.hwnd),
-                    _ => None,
-                }
-            } else {
-                None
+            let handle = match frame.window_handle().map(|h| h.as_raw()) {
+                Ok(RawWindowHandle::Win32(window)) => Some(window.hwnd),
+                _ => None,
             };
             if handle == self.window && self.attempted.as_ref() == Some(settings) {
                 // Changing only shadow size or DPI must not re-register hotkeys.
@@ -281,10 +276,10 @@ mod windows {
             }
             self.attempted = Some(*settings);
             self.inset = inset;
+            let start_hidden = std::mem::take(&mut self.start_hidden);
             let result = match handle {
-                Some(id) => configure(id.get() as HWND, settings, inset, self.start_hidden),
-                None if enabled => {
-                    self.start_hidden = false;
+                Some(id) => configure(id.get() as HWND, settings, inset, start_hidden),
+                None if start_hidden || settings.hotkey || settings.tray || settings.edge => {
                     Err("暂未获得窗口句柄。".into())
                 }
                 None => Ok(()),
@@ -330,7 +325,11 @@ mod windows {
             if flags & CLIPPED != 0 {
                 expand(hwnd, flags);
             }
-            flags &= TRAY | HOTKEY;
+            flags &= TRAY | HOTKEY | START_HIDDEN;
+            flags |= ATTACHED;
+            if settings.tray {
+                flags |= MINIMIZE_TO_TRAY;
+            }
             if settings.edge {
                 flags |= EDGE | (usize::from(inset) << INSET_SHIFT);
             }
@@ -347,23 +346,18 @@ mod windows {
                     _ => errors.push("全局快捷键已被占用或由系统保留，请更换组合。"),
                 }
             }
-            if settings.tray && flags & TRAY == 0 {
+            if flags & TRAY == 0 {
                 if add_icon(hwnd) {
                     flags |= TRAY;
                 } else {
                     errors.push("托盘图标创建失败，仍可从任务栏恢复。");
                 }
-            } else if !settings.tray && flags & TRAY != 0 {
-                Shell_NotifyIconW(NIM_DELETE, &icon_data(hwnd));
-                flags &= !TRAY;
             }
             // Never suppress startup without a working restore path.
             if start_hidden && flags & TRAY != 0 {
                 flags |= START_HIDDEN;
             }
-            if flags == 0 {
-                RemoveWindowSubclass(hwnd, Some(window_proc), ID);
-            } else if SetWindowSubclass(hwnd, Some(window_proc), ID, flags) == 0 {
+            if SetWindowSubclass(hwnd, Some(window_proc), ID, flags) == 0 {
                 remove(hwnd, flags);
                 errors.push("窗口消息注册失败。");
             } else if flags & START_HIDDEN != 0 {
@@ -381,6 +375,7 @@ mod windows {
 
     fn remove(hwnd: HWND, flags: usize) {
         // Only release registrations owned by this window and this subclass.
+        tray::take(hwnd);
         unsafe {
             RemoveWindowSubclass(hwnd, Some(window_proc), ID);
             if flags & CLIPPED != 0 {
@@ -406,10 +401,9 @@ mod windows {
 
     fn add_icon(hwnd: HWND) -> bool {
         let mut tip = [0; 128];
-        for (dst, ch) in tip
-            .iter_mut()
-            .zip(concat!(env!("APP_ZH"), " · 单击恢复窗口").encode_utf16())
-        {
+        for (dst, ch) in tip.iter_mut().zip(
+            concat!(env!("APP_ZH"), " · LineSum  |  单击显示窗口，右键打开菜单").encode_utf16(),
+        ) {
             *dst = ch;
         }
         // WM_GETICON and LoadIconW both return borrowed handles.
@@ -428,7 +422,9 @@ mod windows {
                 szTip: tip,
                 ..icon_data(hwnd)
             };
-            Shell_NotifyIconW(NIM_ADD, &data) != 0
+            // Explorer may also broadcast TaskbarCreated on a DPI change,
+            // while the original icon still exists.
+            Shell_NotifyIconW(NIM_ADD, &data) != 0 || Shell_NotifyIconW(NIM_MODIFY, &data) != 0
         }
     }
 
@@ -577,7 +573,8 @@ mod windows {
                     WM_ACTIVATE if wparam as u32 & 0xffff == WA_INACTIVE => collapse(hwnd, flags),
                     WM_MOUSELEAVE if GetForegroundWindow() != hwnd => collapse(hwnd, flags),
                     WM_MOUSEMOVE | WM_NCMOUSEMOVE | WM_ACTIVATE | WM_ENTERSIZEMOVE | WM_SIZE
-                    | WM_DISPLAYCHANGE | WM_HOTKEY | TRAY_CLICK => expand(hwnd, flags),
+                    | WM_DISPLAYCHANGE | WM_HOTKEY => expand(hwnd, flags),
+                    TRAY_CLICK if lparam as u32 == WM_LBUTTONUP => expand(hwnd, flags),
                     _ => {}
                 }
             }
@@ -593,36 +590,64 @@ mod windows {
                     }
                     return 0;
                 }
-                TRAY_CLICK
-                    if flags & TRAY != 0 && wparam == ID && lparam as u32 == WM_LBUTTONUP =>
-                {
-                    restore(hwnd);
+                TRAY_CLICK if flags & TRAY != 0 && wparam == ID => {
+                    match lparam as u32 {
+                        WM_LBUTTONUP => restore(hwnd),
+                        WM_RBUTTONUP | WM_CONTEXTMENU => {
+                            if let Some(action) = tray::menu(hwnd) {
+                                match action {
+                                    TrayAction::Show => restore(hwnd),
+                                    TrayAction::Hide => tray::post(hwnd, action),
+                                    TrayAction::Quit => {
+                                        // A save error may need to reopen a silent window.
+                                        let current = registered(hwnd);
+                                        if current & START_HIDDEN != 0 {
+                                            SetWindowSubclass(
+                                                hwnd,
+                                                Some(window_proc),
+                                                ID,
+                                                current & !START_HIDDEN,
+                                            );
+                                        }
+                                        tray::post(hwnd, action);
+                                    }
+                                    _ => {
+                                        restore(hwnd);
+                                        tray::post(hwnd, action);
+                                    }
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
                     return 0;
                 }
-                WM_SIZE if flags & TRAY != 0 && wparam as u32 == SIZE_MINIMIZED => {
+                WM_SIZE if hide_on_minimize(flags) && wparam as u32 == SIZE_MINIMIZED => {
                     // Let winit finish handling WM_SIZE before hiding the iconified window.
                     PostMessageW(hwnd, HIDE_MINIMIZED, 0, 0);
                 }
-                HIDE_MINIMIZED if flags & TRAY != 0 && IsIconic(hwnd) != 0 => {
+                HIDE_MINIMIZED if hide_on_minimize(flags) && IsIconic(hwnd) != 0 => {
                     ShowWindow(hwnd, SW_HIDE);
                     return 0;
                 }
                 WM_NCDESTROY => remove(hwnd, flags),
-                _ if flags & TRAY != 0
-                    && message >= 0xc000
+                _ if message >= 0xc000
                     && message
                         == *TASKBAR_CREATED
-                            .get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated")))
-                    && !add_icon(hwnd) =>
+                            .get_or_init(|| RegisterWindowMessageW(w!("TaskbarCreated"))) =>
                 {
                     // Explorer restarted. Never leave a hidden window without an icon.
-                    let remaining = flags & !(TRAY | START_HIDDEN);
-                    if remaining == 0 {
-                        RemoveWindowSubclass(hwnd, Some(window_proc), ID);
-                    } else if SetWindowSubclass(hwnd, Some(window_proc), ID, remaining) == 0 {
-                        remove(hwnd, flags);
+                    let new_flags = if add_icon(hwnd) {
+                        flags | TRAY
+                    } else {
+                        flags & !(TRAY | START_HIDDEN)
+                    };
+                    if new_flags != flags
+                        && SetWindowSubclass(hwnd, Some(window_proc), ID, new_flags) == 0
+                    {
+                        remove(hwnd, new_flags);
                     }
-                    if IsWindowVisible(hwnd) == 0 {
+                    if registered(hwnd) & TRAY == 0 && IsWindowVisible(hwnd) == 0 {
                         restore(hwnd);
                     }
                 }
@@ -630,6 +655,10 @@ mod windows {
             }
             DefSubclassProc(hwnd, message, wparam, lparam)
         }
+    }
+
+    fn hide_on_minimize(flags: usize) -> bool {
+        flags & TRAY != 0 && flags & MINIMIZE_TO_TRAY != 0
     }
 
     #[cfg(test)]
@@ -667,10 +696,18 @@ mod windows {
             desktop.request_silent_start();
             let frame = eframe::Frame::_new_kittest();
             assert!(desktop.update(&frame, &settings, 0).is_err());
-            assert!(desktop.attempted.unwrap().tray);
+            assert!(!desktop.attempted.unwrap().tray);
             assert!(!desktop.start_hidden && !settings.tray);
             assert!(desktop.update(&frame, &settings, 0).is_ok());
             assert!(!desktop.attempted.unwrap().tray);
+        }
+
+        #[test]
+        fn tray_presence_does_not_change_minimize_policy() {
+            assert!(!hide_on_minimize(TRAY));
+            assert!(!hide_on_minimize(TRAY | START_HIDDEN));
+            assert!(!hide_on_minimize(MINIMIZE_TO_TRAY));
+            assert!(hide_on_minimize(TRAY | MINIMIZE_TO_TRAY));
         }
 
         #[test]

@@ -14,28 +14,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build Windows package
+      - name: Build Windows executable
+        run: cargo build --release --locked
+      - name: Verify version and package Windows files
         shell: pwsh
         run: |
-          cargo build --release --locked
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $icon = Get-ChildItem 'target/release/build/linesum-*/out/LineSum.ico' |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1
-          if (!$icon) { throw 'Missing LineSum application icon' }
-          $files = @(
-            'target/release/LineSum.exe'
-            $icon.FullName
-            (Join-Path $icon.DirectoryName 'LineSum-document.ico')
-            'README.zh-CN.md'
-            'LICENSE'
-          )
-          Compress-Archive -LiteralPath $files -DestinationPath "LineSum-$env:GITHUB_REF_NAME-windows-x64.zip"
+          ./.github/package-windows.ps1 -Tag $env:GITHUB_REF_NAME
       - name: Publish tagged builds unless already released
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          gh release view $tag --json tagName
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          gh release create $tag target/release/LineSum.exe "LineSum-$tag-windows-x64.zip" README.zh-CN.md LICENSE --verify-tag --generate-notes --title "行算 · LineSum $tag"
+          $existing = gh release list --limit 100 --json tagName --jq '.[].tagName'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($existing -contains $tag) { exit 0 }
+          $notes = @('--generate-notes')
+          if (Test-Path -LiteralPath "releases/$tag.md") {
+            $notes = @('--notes-file', "releases/$tag.md")
+          }
+          gh release create $tag target/release/LineSum.exe "target/release/LineSum-$tag-windows-x64.zip" README.zh-CN.md LICENSE --verify-tag --title "行算 · LineSum $tag" @notes

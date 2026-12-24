@@ -150,6 +150,32 @@ impl NotebookApp {
             return;
         }
 
+        // Only expand an exact selection of logical rows. Leave a caret,
+        // partial selections and word deletion to TextEdit.
+        if mods.is_none() && !self.selection.is_empty() && ctx.input(|i| i.key_pressed(Key::Delete))
+        {
+            let Range { start, end } = self.selection;
+            let first = self.book.index(start);
+            let last = self.book.index(end - 1); // A selected newline belongs to the row above.
+            if start == self.book.range(first).start
+                && end >= self.book.range(last).end
+                && key(mods, Key::Delete)
+            {
+                // Check the actual selection even if adjacent rows have identical text.
+                if self.book.locks.range(first..=last).next().is_some() {
+                    self.set_status("已保护锁定行，请先解锁再删除");
+                    return;
+                }
+                let range = match self.book.rows.get(last + 1) {
+                    Some(next) => start..next.start,
+                    None => start.saturating_sub(1)..end,
+                };
+                self.checkpoint(ctx);
+                self.replace(ctx, range, "");
+                return;
+            }
+        }
+
         let index = self.row();
         let row = &self.book.rows[index];
         let byte = editor::byte_at(&row.source, self.caret - row.start);

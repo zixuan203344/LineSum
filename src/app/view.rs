@@ -494,12 +494,16 @@ impl NotebookApp {
                         continue;
                     }
                     let answer_row = Rect::from_min_max(pos2(divider, full.top()), full.max);
-                    if ui
+                    let answer = ui
                         .interact(answer_row, ui.id().with(("answer-row", n)), Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
-                        activate = Some(n);
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let on_number =
+                        right_numbers && answer.hover_pos().is_some_and(|p| p.x >= result_right);
+                    if answer.clicked() {
+                        activate = Some((n, on_number));
+                    }
+                    if on_number {
+                        answer.on_hover_text("单击选中算式，按 Delete 删除整行");
                     }
                     let result_rect = Rect::from_min_max(
                         pos2(divider + 6., r.rect.top() + dy),
@@ -589,7 +593,7 @@ impl NotebookApp {
                         if click.clicked() || click.double_clicked() {
                             ctx.copy_text(remove_thousands_separators(label));
                             copied = true;
-                            activate = Some(n);
+                            activate = Some((n, false));
                         }
                         click.context_menu(|ui| {
                             ui.weak("单击复制任一步");
@@ -617,10 +621,16 @@ impl NotebookApp {
                     debug_assert_eq!(calc.steps.len(), row.labels.len());
                 }
                 ui.painter().set(background, egui::Shape::Vec(shapes));
-                if let Some(n) = activate {
+                if let Some((n, whole_line)) = activate {
                     self.candidates.clear();
                     self.preview = None;
-                    self.set_cursor(&ctx, self.book.range(n).end);
+                    let line = self.book.range(n);
+                    if whole_line {
+                        self.locate_match(&ctx, n, Some(0..line.len()));
+                        self.focus_editor = true;
+                    } else {
+                        self.set_cursor(&ctx, line.end);
+                    }
                     ctx.request_repaint();
                 }
                 if copied {
