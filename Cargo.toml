@@ -1,9 +1,19 @@
 [package]
-name = "facit"
+name = "linesum"
 version = "0.1.0"
 edition = "2024"
-description = "A native, Numi-style calculation notebook"
+description = "行算 · A native line-by-line calculation notebook"
 license = "MIT"
+authors = ["zixuan203344"]
+repository = "https://github.com/zixuan203344/LineSum"
+
+[[bin]]
+name = "LineSum"
+path = "src/main.rs"
+
+[build-dependencies]
+embed-resource = "3.0.12"
+ico = "0.5"
 
 [dependencies]
 eframe = { version = "0.31", features = ["persistence"] }
@@ -12,6 +22,26 @@ serde = { version = "1", features = ["derive"] }
 num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"
+regex = "1"
+ttf-parser = "0.25"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell",
+] }
+winreg = "0.56"
+raw-window-handle = "0.6.2"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Controls",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [profile.release]
 lto = "thin"

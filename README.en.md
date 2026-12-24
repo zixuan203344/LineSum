@@ -1,0 +1,159 @@
+# LineSum · 行算
+
+[中文首页](README.md) · [中文使用说明](README.zh-CN.md)
+
+This version has a Simplified Chinese interface. Existing English expressions and text documents are supported. Build this checkout for the new features; upstream release binaries may differ.
+
+LineSum is a fast, native calculation notebook inspired by Numi. Write calculations as text and see every result update immediately in an aligned column.
+
+It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
+
+## Highlights
+
+- Live, line-by-line calculations with normal arithmetic precedence
+- Exponentiation with `^` and square roots with `sqrt(...)`
+- Section-local and global variables with automatic downstream reevaluation
+- `ans` and `prev` references to the preceding successful result
+- Exact arbitrary-precision rational arithmetic for ordinary operations; floating-point approximations for transcendental functions
+- Decimal points, decimal commas and grouped numbers (valid thousands groups take precedence: `1,234` means 1234; `0,125` means 0.125)
+- Compact number suffixes: `k` for thousand, `M` for million, `B` for billion, and `T` for trillion
+- Mixed Chinese and English units for currency, time, distance, area, volume, weight, and speed
+- Explicit conversions such as `1 海里 to km` or `5 nmi as 公里`
+- DEG/RAD trigonometry, DEC/HEX/OCT/BIN result display, and a searchable function picker
+- Derived calculations such as distance divided by time
+- Six light and dark themes, distinct unit and variable colors, tabbed settings, and function, variable and bilingual unit completion
+- Chained calculations, text labels, inline comments, history, line locks and financial tools
+- Click any result to copy it without visual thousands separators
+- Configurable display precision from 0–8 decimal places
+- Autosave to the active UTF-8 text file, with a file sidebar and per-file line locks
+- Native borderless interface
+
+## Example
+
+```text
+# Income calculation
+work_hours = 37.5
+rate = $48
+gross = work_hours * rate
+tax = gross * 0.24
+net = gross - tax
+
+# Unit conversion and derived speed
+distance = 500 km
+travel_time = 2 h
+speed = distance / travel_time
+speed as m/s
+
+# Exact even with very large numbers
+452345234523452345235634564353
+0.1 + 0.2
+1 / 3 * 3
+2^31
+sqrt(2)
+
+# Scientific functions (DEG) and base conversions
+sin(30) + cos(60)
+log(8; 2)
+hex(255)
+0b101 + 0o17 + 0xFF
+```
+
+Click DEG/RAD in the toolbar to change the trigonometric angle mode. The adjacent base menu only changes result formatting: unprefixed numbers are always decimal. Override the display of a single step with `bin`, `oct`, `dec`, `hex`, or `base(value; radix)`. The bottom-right function picker shows examples and can wrap a selected expression.
+
+## Sections and display
+
+Type `---` on its own line to start a section. Click the divider to fold the following group without affecting evaluation. Double-click to rename it; the saved text becomes `--- [Name]`. Local names (`rate`) and previous-result shortcuts reset at each divider. Globals keep the `@` prefix in both definitions and references: `@rate = 0.13`, then `100 * @rate` in a later section.
+
+Click a result to copy it and highlight the expression. Click the right-hand line number to navigate without copying. Press `Ctrl+F` to search input, results or both. Search supports highlighting, case sensitivity, regular expressions and restricting matches to the original selection. Replace Current and Replace All affect unlocked input only.
+
+Inline `$...$` spans display common LaTeX math, including fractions, scripts, roots and matrices. Move the caret inside to see the source. Formulas are display annotations, not executable expressions. Currency input such as `$48 + $12` remains supported.
+
+## Settings
+
+**设置** opens a separate, resizable window. Closing it leaves the notebook open. Under **常规** (General):
+
+| Page | Controls |
+| --- | --- |
+| 启动与窗口 | Start at Windows sign-in, keep the window on top, or collapse it at the screen edge on focus loss. |
+| 文件与保存 | Check or change the autosave path, show the file list, create a document or add files. |
+| 关闭与最小化 | Choose whether Close or `Alt+F4` exits or minimizes the main window. Minimize to the taskbar or Windows tray. Click the tray icon to restore. |
+| 快捷键 | Review shortcuts and optionally register a Windows global hotkey (initially `F8`) to show or hide LineSum. |
+
+Under **外观** (Appearance):
+
+- **主题配色**: Pick one of six themes, toggle syntax highlighting and right-hand line numbers, or customize syntax colors. Color pickers normalize HEX with or without `#` (`abc` and `#aabbcc` become `#AABBCC`) and accept RGB (`12,34,56` or `rgb(12, 34, 56)`). Press Enter or leave the field to apply. Invalid input keeps the previous color.
+- **字体与行距**: Type a Chinese or English font name in a dropdown, then click a match or use the arrow keys and Enter. Set separate or unified number and Chinese fonts for both columns, and an independent UI font for menus, toolbars and settings. A monospace filter narrows the list. Hover over the size field and scroll for steps of one, or Ctrl+scroll for steps of five.
+- **行样式与窗口**: Choose rules or row fills. Enable **分组变色** to tint the input column by section without changing the results. Adjust editor opacity and each theme’s soft shadow color, size and strength. Maximizing or going full screen hides the shadow.
+
+The remaining tabs cover input and calculation, result hover cards, a quick reference with copyable examples, and About. About links to [this version by zixuan203344](https://github.com/zixuan203344/LineSum) and the [original Facit by mangefox](https://github.com/mangefox/facit).
+
+## Supported units
+
+Type `1 naut`, `1海`, `1 haili` or `1 hl` to find 海里 (nmi). Suggestions show the Chinese name alongside the symbol. After `转`, `as`, `to` or `→`, compatible alternatives to the evaluated source unit are listed with common targets first. For example, `6 nmi / 2 h 转` lists speeds, not times. Use the arrow keys, Tab, or a click to select. Enter still commits an already valid value such as `5 min`.
+
+Unit names and constants are reserved. Rename variables such as `hours` to `work_hours` in older notebooks. `NM` and `nmi` mean nautical miles; `nm` means nanometers.
+
+| Family | Units and aliases |
+| --- | --- |
+| Currency | `$`, `USD`, `€`, `EUR`, `SEK`, `kr`, `GBP`, `¥`, `CNY`, `元`, `千元`, `万元`, `亿元` |
+| Time | years (365 days), months (30 days), weeks, days, hours, minutes, seconds and common abbreviations |
+| Distance | km, m, cm, mm, μm, nm, pm, nmi, mi, yd, ft, in and long-form names |
+| Area | m², km², cm², ft², ha, acre, 亩 |
+| Volume | m³, L, mL, ft³, US liquid gallons |
+| Weight | kg, g, mg, lb/lbs and long-form names |
+| Speed | `km/h`, `km/hr`, `m/s`, `mph`, `kn`, `ft/s`, `km/s` |
+
+Currency exchange rates are deliberately not included. Most mixed unit operations without a defined conversion retain Facit's arithmetic on displayed magnitudes. Adding or subtracting CNY and an incompatible unit is rejected, and document totals also reject incompatible units.
+
+## Download and portability
+
+Run `dist/LineSum.exe` for this Windows build, or build it locally as described below. The Microsoft C runtime is statically linked; only standard Windows system libraries are required.
+
+New installations save to `LineSum.txt` beside the executable. If it is absent, an existing `facit.txt` is used in place without renaming or copying it. **Save As** (另存为) or **Change save location** (更改保存位置) writes a copy and switches autosave to it. LineSum remembers the last active file. Back up your `.txt` files when upgrading; settings, file list, caret positions, locks and history are stored separately in the local user profile.
+
+Press `Ctrl+Shift+F` to toggle the sidebar. Create a file, add multiple `.txt` files or add a folder’s top-level text files. Click to select; double-click to open and edit **that file**. Right-click or use **…** to rename it, copy its path, or archive and restore it. Archiving only changes its list category. Removing an entry keeps the file on disk; moving it to the Windows Recycle Bin is a separate action for local fixed drives.
+
+**Import** replaces the current document’s text without switching files. Unlock protected rows first; `Ctrl+Z` undoes the import. **Export** writes a snapshot without changing the autosave path.
+
+## Keyboard shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+F` | Show or hide the file list |
+| `Ctrl+O` / `Ctrl+Shift+S` | Import / export text |
+| `Ctrl+S` | Insert and copy a total |
+| `Ctrl+Space` | Show completions |
+| `Enter` | Split at the caret within a row; insert a line on a blank row; commit and advance at the end |
+| `Shift+Enter` / `Ctrl+Enter` | Continue on a blank line below / split at the caret or selection |
+| `Ctrl+F` | Find and replace |
+| `Ctrl+U` | Convert compatible units in the current or selected rows |
+| `Ctrl+Shift+X`, `Ctrl+Shift+Y`, `Ctrl+Shift+Z` | Assign the current result to X, Y or Z |
+| `Ctrl+L` | Toggle a line lock |
+| `Ctrl+/` / hold `Alt` | Append a comment / temporarily hide the row’s labels and comments |
+| `Ctrl+C` / `Ctrl+Shift+C` | Copy the selection or row / copy the expression without labels and comments |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
+| `Ctrl+Q` | Save and exit from the main window, even when Close minimizes |
+
+## Build from source
+
+Install the current stable Rust toolchain, then run:
+
+```powershell
+cargo run --release
+```
+
+Windows MSVC builds statically link the C runtime through [`.cargo/config.toml`](.cargo/config.toml).
+
+## Quality checks
+
+```powershell
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+The suite covers the calculation engine, Unicode text editing, unit conversions, financial tools, and headless egui interactions. Run the optional latency check with `cargo test --release --lib notebook_latency -- --ignored --nocapture`.
+
+## License
+
+[MIT](LICENSE)

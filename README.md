@@ -1,98 +1,84 @@
-# Facit
+<p align="center">
+  <img src="assets/LineSum.png" width="88" alt="行算应用图标">
+</p>
 
-Facit is a fast, native calculation notebook inspired by Numi. Write calculations as text and see every result update immediately in an aligned column.
+<h1 align="center">行算 · LineSum</h1>
 
-It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
+<p align="center">像写笔记一样列算式，逐行看结果。</p>
 
-![Facit showing live calculations, variables, unit conversions, and aligned results](assets/facit.png)
+<p align="center">
+  <a href="README.zh-CN.md">使用手册</a> ·
+  <a href="README.en.md">English</a> ·
+  <a href="https://github.com/zixuan203344/LineSum/releases">版本发布</a> ·
+  <a href="https://github.com/zixuan203344/LineSum/issues">反馈问题</a>
+</p>
 
-## Highlights
+行算是一款原生桌面计算笔记本。左侧保留算式、变量和备注，右侧对齐显示结果。修改一处单价或税率，引用它的后续算式会一起更新。文档以普通 UTF-8 文本保存，日常计算无需联网。
 
-- Live, line-by-line calculations with normal arithmetic precedence
-- Exponentiation with `^` and square roots with `sqrt(...)`
-- Variables and automatic downstream reevaluation
-- `ans` and `prev` references to the preceding successful result
-- Exact arbitrary-precision rational arithmetic—no floating-point surprises
-- Both periods and commas are accepted as decimal points
-- Compact number suffixes: `k` for thousand, `M` for million, `B` for billion, and `T` for trillion
-- Currency, time, distance, weight, and speed quantities
-- Explicit conversions such as `5 km as m`
-- Derived calculations such as distance divided by time
-- Syntax highlighting and inline errors
-- Click any result to copy it without visual thousands separators
-- Configurable display precision from 0–8 decimal places
-- Portable autosave to `facit.txt` beside the executable
-- Native borderless interface
+## 从一张报价单开始
 
-## Example
+将下面几行粘贴到输入区。试着把第一行的税率从 `0.13` 调整为 `0.09`，观察两个分组的含税金额如何变化。
 
 ```text
-# Income calculation
-hours = 37.5
-rate = $48
-gross = hours * rate
-tax = gross * 0.24
-net = gross - tax
-
-# Unit conversion and derived speed
-distance = 500 km
-travel_time = 2 h
-speed = distance / travel_time
-speed as m/s
-
-# Exact even with very large numbers
-452345234523452345235634564353
-0.1 + 0.2
-1 / 3 * 3
-2^31
-sqrt(2)
+@税率 = 0.13
+--- [材料]
+单价 = 125 元
+数量 = 8
+单价 × 数量 × (1 + @税率)
+--- [加工]
+单价 = 80 元
+数量 = 3
+单价 × 数量 × (1 + @税率)
 ```
 
-## Supported units
+初始含税金额分别为 **1,130 元**和 **271.20 元**。`单价`、`数量` 只在各自分组内有效；`@税率` 在同一份文档中跨组生效。单击分隔行折叠，双击重命名。
 
-| Family | Units and aliases |
+## 日常用法
+
+| 用途 | 在输入区试一试 |
 | --- | --- |
-| Currency | `$`, `USD`, `€`, `EUR`, `SEK`, `kr`, `GBP` |
-| Time | months, weeks, days, hours, minutes, seconds and common abbreviations |
-| Distance | km, m, cm, mm and long-form names |
-| Weight | kg, g, mg, lb/lbs and long-form names |
-| Speed | `km/h`, `km/hr`, `m/s`, `mph` |
+| 中英文换算 | `1 海里 转 m` → 1,852 m。输入 `hl` 或 `haili` 可补全「海里」，输入「转」后只推荐兼容单位。 |
+| 分步计算 | `3500 × 12 = + 8000 = × 0.9` → 42,000、50,000、45,000。可单独复制每一步。 |
+| 科学计算 | 在顶部选择 DEG，输入 `正弦(30) + cos(60)` → 1。 |
+| 进制转换 | `hex(255)` → `0xFF`。顶部可切换十进制、十六进制、八进制、二进制。 |
+| 公式注释 | `1 / 2  $\frac{1}{2}$` 的计算结果是 0.5。移入公式编辑源码，移出自动排版。`$48` 仍表示美元。 |
 
-Currency exchange rates are deliberately not included. Mixed unit operations without a defined conversion fall back to arithmetic on the displayed magnitudes.
+## 安装与文档
 
-## Download and portability
+- **Windows x64**：从[发布页](https://github.com/zixuan203344/LineSum/releases)取得 `LineSum.exe` 后直接运行。若暂无预编译版本，可用下方命令构建。
+- **自动保存**：新用户默认使用程序旁的 `LineSum.txt`。升级时若仅有旧版 `facit.txt`，会直接沿用。可在「设置 → 常规 → 文件与保存」更改位置。
+- **文件列表**：按 `Ctrl+Shift+F` 展开侧栏，双击切换文档，右键重命名、存档或移除。存档和移除不删除原文件。
+- **外观**：六套主题，支持独立设置中文、数值与界面字体，以及分组底色、行间隔线、结果行号和窗口阴影。
 
-Download `facit.exe` from the [latest GitHub release](https://github.com/mangefox/facit/releases/latest) and place it in any writable folder. The Microsoft C runtime is statically linked; only standard Windows system libraries are required.
+| 快捷键 | 操作 | 快捷键 | 操作 |
+| --- | --- | --- | --- |
+| `Ctrl+空格` | 补全函数、变量和单位 | `Ctrl+F` | 查找与替换 |
+| `Ctrl+U` | 单位换算 | `Ctrl+L` | 锁定或解锁当前行 |
+| `Ctrl+S` | 合计并复制 | `Ctrl+Shift+S` | 导出文本副本 |
+| `Ctrl+O` | 导入文本 | `Ctrl+Q` | 保存并退出 |
 
-Facit creates `facit.txt` beside the executable and saves the document there automatically. Move or share the EXE and text file together to carry the document with you. The EXE alone starts with the built-in example document.
+更多示例、金额工具、快捷键与功能边界见[中文使用手册](README.zh-CN.md)。
 
-## Keyboard shortcuts
+## 从源码构建
 
-| Shortcut | Action |
-| --- | --- |
-| `Ctrl+O` | Import a text document |
-| `Ctrl+S` | Export a text document |
-
-## Build from source
-
-Install the current stable Rust toolchain, then run:
+使用 Rust 稳定版。Windows 构建需要 MSVC 工具链及 Windows SDK。
 
 ```powershell
-cargo run --release
+git clone https://github.com/zixuan203344/LineSum.git
+cd LineSum
+cargo build --release --locked
+.\target\release\LineSum.exe
 ```
 
-Windows MSVC builds statically link the C runtime through [`.cargo/config.toml`](.cargo/config.toml).
-
-## Quality checks
+本地检查和可选的千行文档性能测试：
 
 ```powershell
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo test --release --locked --lib notebook_latency -- --ignored --nocapture
 ```
 
-The current suite contains 137 tests covering the expression grammar, variables, exact arithmetic, powers, square roots, formatting, error handling, units, conversions, and derived operations.
+## 项目来源与许可
 
-## License
-
-[MIT](LICENSE)
+行算由 [zixuan203344](https://github.com/zixuan203344) 基于 [mangefox/Facit](https://github.com/mangefox/facit) 深度重构，使用 Rust 和 [egui](https://github.com/emilk/egui) 构建。沿用 [MIT 许可证](LICENSE)，保留原项目版权声明。

@@ -1,0 +1,467 @@
+//! On-demand system font discovery. The picker needs names and advances, not
+//! the (often multi-megabyte) outlines of every installed CJK typeface.
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{Read, Seek, SeekFrom},
+    path::{Component, Path, PathBuf},
+};
+use ttf_parser::{Face as Font, PlatformId, RawFace, RawFaceTables, Tag, name_id};
+
+const MAX_FILE: u64 = 128 * 1024 * 1024;
+const MAX_FACES: u32 = 128;
+const MAX_TABLE: u32 = 2 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Face {
+    pub name: String,
+    pub mono: bool,
+    pub cjk: bool,
+    pub digits: bool,
+    pub index: u32,
+    file: PathBuf,
+    // Prepared once by the background scanner, including translated names.
+    // Older saved settings simply have no search keys; the list is always
+    // searched against the freshly scanned catalogue, never the saved face.
+    #[serde(default)]
+    keys: Vec<String>,
+}
+
+pub(crate) fn search_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_whitespace())
+        .map(crate::engine::normalize_char)
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn search_keys(font: &Font<'_>, display: &str, family: &str, file: &Path) -> Vec<String> {
+    let mut keys = vec![search_key(display)];
+    let mut add = |name: &str| {
+        let key = search_key(name.trim_matches('\0'));
+        if !key.is_empty() && keys.len() < 16 && !keys.contains(&key) {
+            keys.push(key);
+        }
+    };
+    add(family);
+    if let Some(stem) = file.file_stem().and_then(|s| s.to_str()) {
+        add(stem);
+    }
+    for record in font.names().into_iter().take(2048) {
+        if matches!(
+            record.name_id,
+            name_id::FAMILY
+                | name_id::TYPOGRAPHIC_FAMILY
+                | name_id::FULL_NAME
+                | name_id::POST_SCRIPT_NAME
+        ) && record.name.len() <= 512
+            && (record.platform_id == PlatformId::Unicode
+                || matches!(record.language_id & 0x03ff, 4 | 9))
+            && let Some(name) = record.to_string()
+        {
+            add(&name);
+        }
+    }
+    keys
+}
+
+impl Face {
+    /// Display name wins ties with aliases, but any exact match beats a prefix.
+    pub(crate) fn match_rank(&self, query: &str) -> Option<u8> {
+        self.keys
+            .iter()
+            .enumerate()
+            .filter_map(|(index, name)| {
+                let rank = if name == query {
+                    0
+                } else if name.starts_with(query) {
+                    2
+                } else if name.contains(query) {
+                    4
+                } else {
+                    return None;
+                };
+                Some(rank + u8::from(index != 0))
+            })
+            .min()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_face(name: &str, alias: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            mono: false,
+            cjk: true,
+            digits: true,
+            index: 0,
+            file: PathBuf::new(),
+            keys: vec![search_key(name), search_key(alias)],
+        }
+    }
+
+    /// Revalidate saved settings and TTC membership on use. A font may have
+    /// been moved, uninstalled, or replaced since the last session.
+    pub fn bytes(&self) -> Option<Vec<u8>> {
+        if self.index >= MAX_FACES {
+            return None;
+        }
+        let (file, size) = directories()
+            .iter()
+            .find_map(|root| open(root, &self.file))?;
+        let mut bytes = Vec::with_capacity(size as usize);
+        if file.take(size + 1).read_to_end(&mut bytes).ok()? as u64 != size {
+            return None;
+        }
+        let font = Font::parse(&bytes, self.index).ok()?;
+        let tables = font.tables();
+        if (tables.glyf.is_none() && tables.cff.is_none() && tables.cff2.is_none())
+            || family(&font)?.0 != self.name
+        {
+            return None;
+        }
+        Some(bytes)
+    }
+}
+
+fn directories() -> Vec<PathBuf> {
+    let mut dirs = Vec::<PathBuf>::new();
+    #[cfg(windows)]
+    {
+        let windows = std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into());
+        dirs.push(PathBuf::from(windows).join("Fonts"));
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Microsoft/Windows/Fonts"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        dirs.extend([
+            PathBuf::from("/System/Library/Fonts"),
+            "/Library/Fonts".into(),
+        ]);
+        if let Some(home) = std::env::var_os("HOME") {
+            dirs.push(PathBuf::from(home).join("Library/Fonts"));
+        }
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        dirs.extend([
+            PathBuf::from("/usr/share/fonts"),
+            "/usr/local/share/fonts".into(),
+        ]);
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            dirs.push(home.join(".local/share/fonts"));
+            dirs.push(home.join(".fonts"));
+        }
+    }
+    dirs.into_iter()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect()
+}
+
+fn allowed(root: &Path, file: &Path) -> bool {
+    file.strip_prefix(root).is_ok_and(|relative| {
+        relative.components().all(
+            |c| matches!(c, Component::Normal(s) if s.to_str().is_some_and(|s| !s.contains(':'))),
+        )
+    }) && file
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| {
+            ["ttf", "otf", "ttc", "otc"]
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        })
+}
+
+fn open(root: &Path, file: &Path) -> Option<(File, u64)> {
+    if !allowed(root, file) {
+        return None;
+    }
+    let path = file.canonicalize().ok()?;
+    if !allowed(root, &path) || !path.is_file() {
+        return None;
+    }
+    let file = File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    (12..=MAX_FILE).contains(&size).then_some((file, size))
+}
+
+// Prefer the translated family name in the UI, but use a stable typographic
+// family for grouping: Windows may put "Light" or "Semibold" in a legacy name.
+fn family(font: &Font<'_>) -> Option<(String, String)> {
+    let mut display = (u8::MAX, String::new());
+    let mut key = (u8::MAX, String::new());
+    for record in font.names().into_iter().take(2048) {
+        let legacy: u8 = match record.name_id {
+            name_id::TYPOGRAPHIC_FAMILY => 0,
+            name_id::FAMILY => 1,
+            _ => continue,
+        };
+        if record.name.len() > 512 {
+            continue;
+        }
+        let Some(raw) = record.to_string().or_else(|| {
+            (record.platform_id == PlatformId::Macintosh && record.name.is_ascii())
+                .then(|| String::from_utf8_lossy(record.name).into_owned())
+        }) else {
+            continue;
+        };
+        let name = raw.trim_matches(['\0', ' ']);
+        if name.is_empty() || name.starts_with('@') || name.contains(char::is_control) {
+            continue;
+        }
+        let locale = match (record.platform_id, record.language_id) {
+            (PlatformId::Windows, 0x0804 | 0x1004) => 0,
+            (PlatformId::Windows, id) if id & 0x03ff == 4 => 1,
+            _ if name.chars().any(|c| ('\u{3400}'..='\u{9fff}').contains(&c)) => 2,
+            (PlatformId::Windows, 0x0409) => 3,
+            _ => 4,
+        };
+        let priority = 2 * locale + legacy;
+        if priority < display.0 {
+            display = (priority, name.to_owned());
+        }
+        let identity = 2 * legacy + u8::from(locale != 3);
+        if identity < key.0 {
+            key = (identity, name.to_lowercase());
+        }
+    }
+    if display.1.is_empty()
+        || [
+            "icon",
+            "emoji",
+            "symbol",
+            "dingbat",
+            "wingdings",
+            "webdings",
+            "marlett",
+            "mdl2 assets",
+            "fontawesome",
+            "font awesome",
+            "barcode",
+            "图标",
+            "条码",
+        ]
+        .iter()
+        .any(|&s| key.1.contains(s) || display.1.contains(s))
+    {
+        return None;
+    }
+    Some((display.1, key.1))
+}
+
+type Rank = (bool, u16, u16, bool, bool);
+
+fn describe(font: &Font<'_>, file: &Path, index: u32) -> Option<(Rank, String, Face)> {
+    let (name, family) = family(font)?;
+    let advance = |c| {
+        let glyph = font.glyph_index(c)?;
+        font.glyph_hor_advance(glyph).filter(|&w| w != 0)
+    };
+    let covers = |sample: &str| sample.chars().all(|c| advance(c).is_some());
+    let cjk = covers("中文米元");
+    if !cjk && !covers("AaMiWz") {
+        return None;
+    }
+    let digits = covers("0123456789");
+    // Some Chinese fonts are dual-width without setting post.isFixedPitch.
+    let mono = font.is_monospaced()
+        || advance('i').is_some_and(|half| {
+            let close = |ch, target| advance(ch).is_some_and(|w| w.abs_diff(target) <= 1);
+            "WmM10 .+".chars().all(|c| close(c, half))
+                && (!cjk || "中文米".chars().all(|c| close(c, half.saturating_mul(2))))
+        });
+    let rank = (
+        font.is_italic() || font.is_oblique(),
+        font.width().to_number().abs_diff(5),
+        font.weight().to_number().abs_diff(400),
+        font.is_bold(),
+        !font.is_regular(),
+    );
+    let keys = search_keys(font, &name, &family, file);
+    Some((
+        rank,
+        family,
+        Face {
+            name,
+            mono,
+            cjk,
+            digits,
+            index,
+            file: file.into(),
+            keys,
+        },
+    ))
+}
+
+fn block(file: &mut (impl Read + Seek), size: u64, offset: u64, length: u32) -> Option<Vec<u8>> {
+    if length > MAX_TABLE || offset.checked_add(u64::from(length))? > size {
+        return None;
+    }
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut bytes = vec![0; length as usize];
+    file.read_exact(&mut bytes).ok()?;
+    Some(bytes)
+}
+
+// Table offsets in TTC records, just like standalone fonts, are relative to
+// the file start. Load only the directory and the tables used by describe().
+fn inspect(
+    file: &mut (impl Read + Seek),
+    size: u64,
+    offset: u64,
+    path: &Path,
+    index: u32,
+) -> Option<(Rank, String, Face)> {
+    let header = block(
+        file,
+        size,
+        offset,
+        size.checked_sub(offset)?.min(4096) as u32,
+    )?;
+    let raw = RawFace::parse(&header, 0).ok()?;
+    let record = |tag: &[u8; 4]| {
+        let tag = Tag::from_bytes(tag);
+        raw.table_records
+            .binary_search_by(|r| r.tag.cmp(&tag))
+            .map(|(_, r)| r)
+    };
+    if record(b"glyf").is_none() && record(b"CFF ").is_none() && record(b"CFF2").is_none() {
+        return None;
+    }
+    let mut read = |tag| {
+        let r = record(tag)?;
+        block(file, size, u64::from(r.offset), r.length)
+    };
+    let head = read(b"head")?;
+    let hhea = read(b"hhea")?;
+    let maxp = read(b"maxp")?;
+    let name = read(b"name")?;
+    let cmap = read(b"cmap")?;
+    let hmtx = read(b"hmtx")?;
+    let os2 = read(b"OS/2");
+    let post = read(b"post");
+    let font = Font::from_raw_tables(RawFaceTables {
+        head: &head,
+        hhea: &hhea,
+        maxp: &maxp,
+        name: Some(&name),
+        cmap: Some(&cmap),
+        hmtx: Some(&hmtx),
+        os2: os2.as_deref(),
+        post: post.as_deref(),
+        ..Default::default()
+    })
+    .ok()?;
+    describe(&font, path, index)
+}
+
+fn visit(root: &Path, dir: &Path, depth: u8, out: &mut Vec<(Rank, String, Face)>) {
+    let Ok(files) = fs::read_dir(dir) else { return };
+    for entry in files.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() && depth < 4 {
+            if let Ok(sub) = path.canonicalize()
+                && sub.starts_with(root)
+            {
+                visit(root, &sub, depth + 1, out);
+            }
+            continue;
+        }
+        if !kind.is_file() {
+            continue;
+        }
+        let Some((mut file, size)) = open(root, &path) else {
+            continue;
+        };
+        let mut head = [0; 12];
+        if file.read_exact(&mut head).is_err() {
+            continue;
+        }
+        if let Some(count) = ttf_parser::fonts_in_collection(&head) {
+            if count > MAX_FACES {
+                continue;
+            }
+            let Some(offsets) = block(&mut file, size, 12, count * 4) else {
+                continue;
+            };
+            for (i, bytes) in offsets.as_chunks::<4>().0.iter().enumerate() {
+                let offset = u32::from_be_bytes(*bytes);
+                out.extend(inspect(&mut file, size, u64::from(offset), &path, i as u32));
+            }
+        } else {
+            out.extend(inspect(&mut file, size, 0, &path, 0));
+        }
+    }
+}
+
+pub(crate) fn scan() -> Vec<Face> {
+    let mut candidates = Vec::new();
+    for root in directories() {
+        visit(&root, &root, 0, &mut candidates);
+    }
+    candidates.sort_unstable_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then_with(|| a.2.file.cmp(&b.2.file))
+            .then_with(|| a.2.index.cmp(&b.2.index))
+    });
+    let mut families = HashSet::new();
+    let mut names = HashSet::new();
+    let mut faces: Vec<_> = candidates
+        .into_iter()
+        .filter_map(|(_, key, face)| {
+            (families.insert(key) && names.insert(face.name.to_lowercase())).then_some(face)
+        })
+        .collect();
+    faces.sort_by_cached_key(|f| f.name.to_lowercase());
+    faces
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    #[test]
+    fn font_paths_stay_below_the_allowed_root() {
+        let root = Path::new("Fonts");
+        assert!(allowed(root, Path::new("Fonts/local/中文.TTC")));
+        for bad in [
+            "Other/num.ttf",
+            "Fonts/../num.otf",
+            "Fonts/x.ttf:data.ttf",
+            "Fonts/x.txt",
+        ] {
+            assert!(!allowed(root, Path::new(bad)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn metadata_scan_uses_bounded_tables_and_rejects_icons() {
+        let defs = eframe::egui::FontDefinitions::default();
+        let sample = |name: &str| {
+            let data = defs.font_data[name].font.as_ref();
+            inspect(
+                &mut Cursor::new(data),
+                data.len() as u64,
+                0,
+                Path::new("sample.ttf"),
+                0,
+            )
+        };
+        let (_, _, mut face) = sample("Hack").unwrap();
+        assert!(face.mono && face.digits && !face.cjk);
+        assert_eq!(face.match_rank(&search_key("Ｈ a C k")), Some(0));
+        assert_eq!(face.match_rank(&search_key("sample")), Some(1));
+        assert!(sample("NotoEmoji-Regular").is_none());
+        face.index = u32::MAX;
+        assert!(face.bytes().is_none());
+        let mut tiny = Cursor::new([0u8; 16]);
+        assert!(block(&mut tiny, 16, 8, 9).is_none());
+        assert!(block(&mut tiny, u64::MAX, 0, MAX_TABLE + 1).is_none());
+    }
+}

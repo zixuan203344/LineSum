@@ -1,0 +1,1160 @@
+use super::*;
+use crate::syntax::{AppearancePage, settings_group};
+use Command::*;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum SettingsTab {
+    #[default]
+    General,
+    Input,
+    Appearance,
+    Hover,
+    Help,
+    About,
+}
+
+impl SettingsTab {
+    const ALL: [(Self, &'static str); 6] = [
+        (Self::General, "常规"),
+        (Self::Input, "输入与计算"),
+        (Self::Appearance, "外观"),
+        (Self::Hover, "悬浮卡"),
+        (Self::Help, "帮助"),
+        (Self::About, "关于"),
+    ];
+
+    fn id() -> egui::Id {
+        egui::Id::new("settings-tab")
+    }
+
+    fn page_id(self) -> egui::Id {
+        Self::id().with(self)
+    }
+}
+
+#[path = "help.rs"]
+mod help;
+use help::input_help;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum GeneralPage {
+    #[default]
+    Startup,
+    Files,
+    Closing,
+    Shortcuts,
+}
+
+const GENERAL_PAGES: [(GeneralPage, &str); 4] = [
+    (GeneralPage::Startup, "启动与窗口"),
+    (GeneralPage::Files, "文件与保存"),
+    (GeneralPage::Closing, "关闭与最小化"),
+    (GeneralPage::Shortcuts, "快捷键"),
+];
+
+fn settings_viewport_id() -> egui::ViewportId {
+    egui::ViewportId::from_hash_of("facit-settings")
+}
+
+fn settings_builder(ctx: &egui::Context) -> egui::ViewportBuilder {
+    let (parent, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
+    let preferred = egui::vec2(660., 680.);
+    let minimum = egui::vec2(540., 420.);
+    let size = monitor.map_or(preferred, |m| {
+        (m - egui::vec2(64., 106.)).min(preferred).max(minimum)
+    });
+    let mut builder = egui::ViewportBuilder::default()
+        .with_title(concat!(env!("APP_ZH"), " · 设置"))
+        .with_icon(crate::app_icon())
+        .with_active(true)
+        .with_inner_size(size)
+        .with_min_inner_size(minimum)
+        .with_resizable(true);
+    if let Some(parent) = parent {
+        let mut pos = parent.center() - size * 0.5;
+        // Keep the title bar reachable when LineSum is against an edge. For
+        // secondary monitors don't assume that their origin is (0,0).
+        if let Some(m) = monitor
+            && egui::Rect::from_min_size(egui::Pos2::ZERO, m).contains(parent.center())
+        {
+            pos = pos.clamp(
+                egui::pos2(0., 0.),
+                (m - size - egui::vec2(16., 78.))
+                    .max(egui::Vec2::ZERO)
+                    .to_pos2(),
+            );
+        }
+        builder = builder.with_position(pos);
+    }
+    builder
+}
+
+fn shortcut_guide(ui: &mut egui::Ui) {
+    settings_group(ui, "常用快捷键", |ui| {
+        egui::Grid::new("quick-keys")
+            .num_columns(4)
+            .spacing(egui::vec2(14., 8.))
+            .show(ui, |ui| {
+                for (key, action, other, other_action) in [
+                    ("Ctrl+F", "查找替换", "Ctrl+空格", "自动补全"),
+                    ("Ctrl+S", "合计", "Ctrl+U", "单位换算"),
+                    ("Ctrl+O", "导入", "Ctrl+Shift+S", "导出"),
+                    ("Ctrl+Shift+F", "文件列表", "Ctrl+Shift+C", "复制算式"),
+                    ("Ctrl+L", "行锁", "Ctrl+/", "添加注释"),
+                    ("Ctrl+Enter", "拆行", "Shift+Enter", "向下续算"),
+                    ("Ctrl+Z", "撤销", "Ctrl+Y", "重做"),
+                    ("Ctrl+Q", "保存退出", "Esc", "关闭弹窗"),
+                ] {
+                    ui.code(key);
+                    ui.label(action);
+                    ui.code(other);
+                    ui.label(other_action);
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+enum HelpPage {
+    #[default]
+    Input,
+    Sections,
+    Formulas,
+    Accounts,
+    Files,
+    Desktop,
+}
+
+const APPEARANCE_PAGES: [(AppearancePage, &str); 3] = [
+    (AppearancePage::Colors, "主题配色"),
+    (AppearancePage::Fonts, "字体与行距"),
+    (AppearancePage::RowsAndWindow, "行样式与窗口"),
+];
+const HELP_PAGES: [(HelpPage, &str); 6] = [
+    (HelpPage::Input, "快速输入"),
+    (HelpPage::Sections, "分段与查找"),
+    (HelpPage::Formulas, "函数与公式"),
+    (HelpPage::Accounts, "换算与核账"),
+    (HelpPage::Files, "文件管理"),
+    (HelpPage::Desktop, "外观与窗口"),
+];
+
+fn subpages<T: Copy + PartialEq + Send + Sync + 'static>(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    current: &mut T,
+    choices: &[(T, &str)],
+) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        let count = choices.len() as f32;
+        let width = (ui.available_width() - (count - 1.) * 4.) / count;
+        let accent = ui.visuals().hyperlink_color;
+        for &(page, label) in choices {
+            let active = page == *current;
+            let mut text = RichText::new(label).size(13.);
+            if active {
+                text = text.color(accent).strong();
+            }
+            let response = ui.add_sized([width, 24.], egui::Button::new(text).frame(false));
+            if active || response.hovered() {
+                let color = if active {
+                    accent
+                } else {
+                    ui.visuals().window_stroke.color
+                };
+                ui.painter().hline(
+                    response.rect.shrink(6.).x_range(),
+                    response.rect.bottom() - 1.,
+                    egui::Stroke::new(2_f32, color),
+                );
+            }
+            if response.clicked() && !active {
+                *current = page;
+                ui.data_mut(|d| d.insert_temp(id, page));
+            }
+        }
+    });
+}
+
+// Align both toolbars with the notebook frame, including at the 580 pt minimum.
+fn bar_frame(ctx: &egui::Context) -> egui::Frame {
+    egui::Frame::side_top_panel(&ctx.style()).inner_margin(egui::Margin::symmetric(10, 2))
+}
+
+impl NotebookApp {
+    pub(super) fn toolbar(&mut self, ctx: &egui::Context) {
+        let theme = self.settings.appearance.theme();
+        egui::TopBottomPanel::top("tools")
+            .frame(bar_frame(ctx))
+            .exact_height(39.)
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let wide = ui.available_width() >= 800.;
+                    let compact = ui.available_width() < 650.;
+                    let spacing = ui.spacing_mut();
+                    spacing.item_spacing.x = if compact { 3. } else { 5. };
+                    spacing.button_padding = egui::vec2(if compact { 5. } else { 8. }, 3.);
+                    spacing.interact_size.y = 26.;
+                    let angle = &mut self.settings.angle;
+                    let (degrees, radians) = if wide {
+                        ("角度 DEG", "弧度 RAD")
+                    } else {
+                        ("DEG", "RAD")
+                    };
+                    let label = if *angle == Angle::Degrees {
+                        degrees
+                    } else {
+                        radians
+                    };
+                    if ui
+                        .add_sized(
+                            [if wide { 84. } else { 48. }, 26.],
+                            egui::Button::new(RichText::new(label).color(theme.accent)),
+                        )
+                        .on_hover_text("切换角度 DEG / 弧度 RAD，重新计算三角函数")
+                        .clicked()
+                    {
+                        *angle = if *angle == Angle::Degrees {
+                            Angle::Radians
+                        } else {
+                            Angle::Degrees
+                        };
+                        self.focus_editor = true;
+                    }
+                    let base = &mut self.settings.radix;
+                    egui::ComboBox::from_id_salt("display-base")
+                        .width(if wide { 130. } else { 66. })
+                        .selected_text(if wide {
+                            format!("{}  {}", base.name(), base.short())
+                        } else {
+                            base.short().into()
+                        })
+                        .show_ui(ui, |ui| {
+                            for r in Radix::ALL {
+                                if ui
+                                    .selectable_value(
+                                        base,
+                                        r,
+                                        format!("{}    {}", r.short(), r.name()),
+                                    )
+                                    .clicked()
+                                {
+                                    self.focus_editor = true;
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text("结果显示进制。原式不变；输入时用 0x、0o、0b 前缀");
+                    ui.separator();
+                    ui.toggle_value(
+                        &mut self.settings.live,
+                        if wide { "实时计算" } else { "实时" },
+                    )
+                    .on_hover_text("关闭后，按 Enter 确认计算");
+                    ui.toggle_value(
+                        &mut self.settings.carry,
+                        if wide { "换行续算" } else { "续算" },
+                    )
+                    .on_hover_text("回车到空行时带入结果，Shift+Enter 可插入新行");
+                    ui.separator();
+                    for (label, help, command) in [
+                        ("求和", "合计每行末尾的结果并复制  Ctrl+S", Total),
+                        ("金额", "中文大小写金额", Money),
+                        ("换算", "换算当前或选中行  Ctrl+U", Units),
+                    ] {
+                        if ui
+                            .add_sized(
+                                [if compact { 40. } else { 48. }, 26.],
+                                egui::Button::new(label),
+                            )
+                            .on_hover_text(help)
+                            .clicked()
+                        {
+                            self.pending = Some(command);
+                        }
+                    }
+                    ui.separator();
+                    for name in ['X', 'Y', 'Z'] {
+                        let label = name.to_string();
+                        let response = ui
+                            .add_sized(
+                                [if compact { 24. } else { 28. }, 26.],
+                                egui::Button::new(
+                                    RichText::new(&label).monospace().color(theme.accent),
+                                ),
+                            )
+                            .on_hover_ui(|ui| {
+                                let value = self
+                                    .book
+                                    .binding_row(self.row() + 1, &label)
+                                    .and_then(|i| self.book.rows[i].labels.last())
+                                    .map_or("尚未赋值", String::as_str);
+                                ui.label(format!(
+                                    "{label} = {value}\n单击插入，双击赋值  Ctrl+Shift+{label}"
+                                ));
+                            });
+                        if response.double_clicked() {
+                            self.pending = Some(Assign(name));
+                        } else if response.clicked() {
+                            // Wait out the double-click interval before inserting;
+                            // a second click must not change the expression first.
+                            ctx.data_mut(|d| {
+                                d.insert_temp(
+                                    egui::Id::new("var-click"),
+                                    (name, Instant::now(), self.caret),
+                                )
+                            });
+                        }
+                    }
+                    let id = egui::Id::new("var-click");
+                    if let Some((name, time, pos)) =
+                        ctx.data(|d| d.get_temp::<(char, Instant, usize)>(id))
+                    {
+                        let delay = Duration::from_secs_f64(
+                            ctx.options(|o| o.input_options.max_double_click_delay) + 0.01,
+                        );
+                        if self.caret != pos || self.pending.is_some() || time.elapsed() >= delay {
+                            ctx.data_mut(|d| d.remove::<(char, Instant, usize)>(id));
+                            if self.caret == pos && self.pending.is_none() {
+                                self.pending = Some(Insert(name.to_string()));
+                            }
+                        } else {
+                            ctx.request_repaint_after(delay.saturating_sub(time.elapsed()));
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.toggle_value(&mut self.settings.history_open, "历史")
+                            .on_hover_text("查看按回车提交的计算记录");
+                        let locked = self.book.locks.contains(&self.row());
+                        if ui
+                            .button(if locked { "解锁" } else { "锁定" })
+                            .on_hover_text("防止误删当前行  Ctrl+L")
+                            .clicked()
+                        {
+                            self.pending = Some(Lock);
+                        }
+                    });
+                })
+            });
+    }
+
+    pub(super) fn footer(&mut self, ctx: &egui::Context) {
+        let theme = self.settings.appearance.theme();
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|(_, t)| t.elapsed() > Duration::from_secs(5))
+        {
+            self.status = None;
+        }
+        egui::TopBottomPanel::bottom("status")
+            .frame(bar_frame(ctx).corner_radius(bottom_window_corners(ctx)))
+            .exact_height(30.)
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().interact_size.y = 24.;
+                    ui.spacing_mut().button_padding.y = 2.;
+                    ui.spacing_mut().item_spacing.x = 5.;
+                    ui.label(
+                        RichText::new(format!(
+                            "第 {} 行  /  {}",
+                            self.row() + 1,
+                            self.book.rows.len()
+                        ))
+                        .color(theme.muted),
+                    );
+                    ui.separator();
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.toggle_value(&mut self.show_functions, "ƒx  函数速查")
+                            .on_hover_text("按中英文名称搜索，点击插入函数或示例");
+                        if ui.toggle_value(&mut self.settings.pin, "置顶").changed() {
+                            ctx.request_repaint();
+                        }
+                        ui.separator();
+                        let message = if let Some(preview) = &self.preview {
+                            format!("光标前  =  {preview}")
+                        } else if let Some((msg, at)) = &self.status {
+                            ctx.request_repaint_after(
+                                Duration::from_secs(5).saturating_sub(at.elapsed()),
+                            );
+                            msg.clone()
+                        } else if self.book.rows[self.row()].rounded_to_zero() {
+                            "非零结果低于当前显示精度，请增加小数位数".into()
+                        } else if !self.settings.live {
+                            "手动计算  ·  Enter 确认".into()
+                        } else if self.dirty.is_some() {
+                            "编辑中…".into()
+                        } else {
+                            format!("自动保存至 {}  ·  Ctrl+空格 补全", self.sheet_title())
+                        };
+                        let color = if self.status.is_some() || self.preview.is_some() {
+                            theme.accent
+                        } else {
+                            theme.muted
+                        };
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(RichText::new(&message).color(color)).truncate(),
+                            )
+                            .on_hover_text(message);
+                        });
+                    });
+                })
+            });
+    }
+
+    pub(super) fn history_panel(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("history")
+            .frame(bar_frame(ctx))
+            .resizable(true)
+            .default_height(135.)
+            .height_range(75.0..=(ctx.screen_rect().height() * 0.45).max(75.))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong("计算历史");
+                    ui.weak("单击插入算式 · 右键复制结果");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("清除未锁定记录").clicked() {
+                            self.history.retain(|h| h.locked);
+                        }
+                    });
+                });
+                if self.history.is_empty() {
+                    ui.weak("按 Enter 提交算式后，记录会显示在这里。");
+                }
+                let mut delete = None;
+                let mut copied = false;
+                egui::ScrollArea::vertical().show_rows(ui, 24., self.history.len(), |ui, rows| {
+                    for i in rows {
+                        let h = &mut self.history[i];
+                        ui.horizontal(|ui| {
+                            if ui
+                                .small_button(if h.locked { "解锁" } else { "锁定" })
+                                .clicked()
+                            {
+                                h.locked = !h.locked;
+                            }
+                            if ui
+                                .add_enabled(!h.locked, egui::Button::new("删除").small())
+                                .clicked()
+                            {
+                                delete = Some(i);
+                            }
+                            let text = format!("{}    =    {}", h.expression, h.result);
+                            let click = ui
+                                .add(
+                                    egui::Label::new(text)
+                                        .truncate()
+                                        .sense(egui::Sense::click()),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if click.clicked() {
+                                self.pending = Some(Insert(h.expression.clone()));
+                            }
+                            if click.secondary_clicked() {
+                                ctx.copy_text(remove_thousands_separators(&h.result));
+                                copied = true;
+                            }
+                        });
+                    }
+                });
+                if let Some(i) = delete {
+                    self.history.remove(i);
+                }
+                if copied {
+                    self.set_status("已复制历史结果");
+                }
+            });
+    }
+
+    pub(super) fn open_hover_settings(&mut self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(SettingsTab::id(), SettingsTab::Hover));
+        self.open_settings(ctx);
+    }
+
+    pub(crate) fn open_settings(&mut self, ctx: &egui::Context) {
+        if self.show_settings && !ctx.embed_viewports() {
+            let id = settings_viewport_id();
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd_to(id, egui::ViewportCommand::Focus);
+        }
+        self.show_settings = true;
+        self.candidates.clear();
+        ctx.request_repaint();
+    }
+
+    pub(super) fn font_wheel(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        let visible = ctx.data(|d| {
+            matches!(d.get_temp(SettingsTab::id()), Some(SettingsTab::Appearance))
+                && matches!(
+                    d.get_temp(SettingsTab::Appearance.page_id()),
+                    Some(AppearancePage::Fonts)
+                )
+        });
+        if visible && self.settings.appearance.font_wheel(ctx, raw) {
+            self.galley = None;
+        }
+    }
+
+    fn settings_window(
+        &mut self,
+        ctx: &egui::Context,
+    ) -> Option<egui::scroll_area::ScrollAreaOutput<()>> {
+        // A stable builder lets the OS retain the user's size and position
+        // even when the main window is moved, docked, or maximized.
+        let builder = self
+            .settings_viewport
+            .get_or_insert_with(|| settings_builder(ctx))
+            .clone()
+            .with_window_level(if self.settings.pin {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            });
+        let previous = self.settings.appearance.clone();
+        let id = settings_viewport_id();
+        let page = ctx.show_viewport_immediate(id, builder, |ctx, class| {
+            if class == egui::ViewportClass::Embedded {
+                // Fallback for integrations that do not support OS windows.
+                let screen = ctx.screen_rect();
+                let size = egui::vec2(
+                    (screen.width() - 88.).clamp(472., 608.),
+                    (screen.height() - 82.).clamp(190., 580.),
+                );
+                let mut open = true;
+                let page = egui::Window::new("设置")
+                    .open(&mut open)
+                    .collapsible(false)
+                    .default_pos(screen.center() - size * 0.5 - egui::vec2(0., 16.))
+                    .fixed_size(size)
+                    .show(ctx, |ui| {
+                        ui.set_width(size.x);
+                        ui.set_height(size.y);
+                        self.settings_content(ui)
+                    })
+                    .and_then(|window| window.inner);
+                self.show_settings &= open;
+                return page;
+            }
+            if ctx.input(|i| i.viewport().close_requested()) {
+                self.show_settings = false;
+                ctx.request_repaint_of(egui::ViewportId::ROOT);
+                return None;
+            }
+            let escape_free = !ctx.memory(|m| m.any_popup_open() || m.focused().is_some());
+            let panel = egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin::same(14)),
+                )
+                .show(ctx, |ui| self.settings_content(ui));
+            // Give active text fields, drop-downs and popups first use of Esc.
+            if escape_free && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                self.show_settings = false;
+            }
+            Some(panel.inner)
+        });
+        // Apply shared fonts only after the child has finished using this
+        // frame's font atlas, otherwise the parent can draw stale glyphs.
+        if !previous.fonts.same_fonts(&self.settings.appearance.fonts) {
+            self.settings.appearance.fonts.apply(ctx, &previous.fonts);
+            self.formulas = Default::default();
+        }
+        if previous != self.settings.appearance {
+            self.galley = None;
+            ctx.request_repaint();
+        }
+        if !self.show_settings {
+            self.settings_viewport = None;
+            ctx.request_repaint();
+        }
+        page
+    }
+
+    fn settings_content(&mut self, ui: &mut egui::Ui) -> egui::scroll_area::ScrollAreaOutput<()> {
+        let ctx = &ui.ctx().clone();
+        let mut tab = ctx
+            .data(|d| d.get_temp::<SettingsTab>(SettingsTab::id()))
+            .unwrap_or_default();
+        let mut appearance = ctx
+            .data(|d| d.get_temp(SettingsTab::Appearance.page_id()))
+            .unwrap_or_default();
+        let mut help = ctx
+            .data(|d| d.get_temp(SettingsTab::Help.page_id()))
+            .unwrap_or_default();
+        let mut general = ctx
+            .data(|d| d.get_temp(SettingsTab::General.page_id()))
+            .unwrap_or_default();
+        // Keep the tab strip stationary while scrolling long pages or opening
+        // a section such as the custom syntax colors.
+        ui.spacing_mut().item_spacing.y = 4.;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            let count = SettingsTab::ALL.len() as f32;
+            let width = (ui.available_width() - (count - 1.) * 4.) / count;
+            for (page, label) in SettingsTab::ALL {
+                if ui
+                    .add_sized([width, 28.], egui::SelectableLabel::new(tab == page, label))
+                    .clicked()
+                {
+                    tab = page;
+                    ctx.data_mut(|d| d.insert_temp(SettingsTab::id(), tab));
+                }
+            }
+        });
+        ui.separator();
+        let id = tab.page_id();
+        let scroll_id = match tab {
+            SettingsTab::General => {
+                subpages(ui, id, &mut general, &GENERAL_PAGES);
+                id.with(general)
+            }
+            SettingsTab::Appearance => {
+                subpages(ui, id, &mut appearance, &APPEARANCE_PAGES);
+                id.with(appearance)
+            }
+            SettingsTab::Help => {
+                subpages(ui, id, &mut help, &HELP_PAGES);
+                id.with(help)
+            }
+            _ => id,
+        };
+        let scroll = egui::ScrollArea::vertical()
+            .id_salt(scroll_id)
+            .auto_shrink([false, false]);
+        scroll.show(ui, |ui| {
+            let s = &mut self.settings;
+            ui.spacing_mut().item_spacing.y = 9.;
+            ui.spacing_mut().interact_size.y = 22.;
+            match tab {
+                SettingsTab::Input => {
+                    settings_group(ui, "计算方式", |ui| {
+                        ui.columns(2, |col| {
+                            col[0]
+                                .checkbox(&mut s.live, "实时计算")
+                                .on_hover_text("关闭后，按 Enter 提交计算");
+                            col[1]
+                                .checkbox(&mut s.carry, "换行续算")
+                                .on_hover_text("提交到空行时带入结果");
+                        });
+                    });
+                    settings_group(ui, "输入辅助", |ui| {
+                        ui.columns(2, |col| {
+                            col[0].checkbox(&mut s.autocomplete, "自动补全");
+                            col[1].checkbox(&mut s.smart_paste, "粘贴文字转标签");
+                        });
+                        ui.weak("按 Ctrl+空格 补全函数、变量和单位。输入「2 海里转」只会列出可换算的长度单位。");
+                    });
+                    settings_group(ui, "自动格式", |ui| {
+                        ui.columns(2, |col| {
+                            col[0].checkbox(&mut s.spacing, "运算符自动空格");
+                            col[1].checkbox(&mut s.grouping, "提交时加千分位");
+                        });
+                    });
+                }
+                SettingsTab::Appearance => {
+                    s.appearance.settings_ui(ui, appearance, &mut s.opacity);
+                }
+                SettingsTab::Hover => {
+                    s.hover.settings_ui(ui);
+                }
+                SettingsTab::General => self.general_settings(ui, general),
+                SettingsTab::Help => input_help(ui, help),
+                SettingsTab::About => about(ui),
+            }
+        })
+    }
+
+    fn general_settings(&mut self, ui: &mut egui::Ui, general: GeneralPage) {
+        let s = &mut self.settings;
+        let ctx = ui.ctx().clone();
+        match general {
+            GeneralPage::Files => self.files.settings_ui(ui, &self.document_path),
+            GeneralPage::Startup => {
+                settings_group(ui, "启动", |ui| self.startup.settings_ui(ui));
+                settings_group(ui, "窗口行为", |ui| {
+                    ui.checkbox(&mut s.pin, "窗口置顶");
+                    ui.add_enabled(
+                        cfg!(windows),
+                        egui::Checkbox::new(&mut s.desktop.edge, "贴边且失去焦点时收起"),
+                    );
+                    ui.weak("收起后，将鼠标移入屏幕边条即可恢复窗口。");
+                });
+            }
+            GeneralPage::Closing => {
+                settings_group(ui, "关闭主窗口时", |ui| {
+                    ui.radio_value(&mut s.close_minimizes, false, "退出程序");
+                    ui.radio_value(&mut s.close_minimizes, true, "最小化，不退出程序");
+                    ui.weak("仅作用于主窗口的关闭按钮和 Alt+F4。关闭设置窗口只会返回主窗口。");
+                });
+                settings_group(ui, "最小化时", |ui| {
+                    ui.add_enabled(
+                        cfg!(windows),
+                        egui::Checkbox::new(&mut s.desktop.tray, "最小化到系统托盘"),
+                    );
+                    ui.weak(if s.desktop.tray {
+                        "单击托盘图标恢复窗口。"
+                    } else {
+                        "保留在任务栏，单击图标恢复窗口。"
+                    });
+                });
+                settings_group(ui, "退出程序", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button(concat!("退出 ", env!("APP_ZH"))).clicked() {
+                            self.quit_requested = true;
+                            ctx.send_viewport_cmd_to(
+                                egui::ViewportId::ROOT,
+                                egui::ViewportCommand::Close,
+                            );
+                        }
+                        ui.weak("也可以在主窗口按 Ctrl+Q 保存并退出。");
+                    });
+                });
+            }
+            GeneralPage::Shortcuts => {
+                self.desktop.hotkey_ui(ui, &mut s.desktop);
+                shortcut_guide(ui);
+            }
+        }
+    }
+
+    pub(super) fn windows(&mut self, ctx: &egui::Context) {
+        self.money.show(ctx);
+        if self.show_settings {
+            let _ = self.settings_window(ctx);
+        }
+        if self.show_units {
+            egui::Window::new("单位换算")
+                .default_width(380.)
+                .open(&mut self.show_units)
+                .resizable(false)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    ui.set_width(380.);
+                    ui.label("保留原式，向所选行追加换算步骤");
+                    let (from, to) = &mut self.conversion;
+                    ui.horizontal(|ui| {
+                        ui.label("原单位");
+                        if unit_combo(ui, "from", from, |u| u.default_target().is_some())
+                            && (!from.compatible(*to) || from == to)
+                        {
+                            *to = from.default_target().unwrap_or(*to);
+                        }
+                        if ui.add_sized([98., 26.], egui::Button::new("互换方向")).clicked() {
+                            std::mem::swap(from, to);
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("换算为");
+                        unit_combo(ui, "to", to, |u| from.compatible(u) && *from != u);
+                        if ui.add_sized([98., 26.], egui::Button::new("换算")).clicked() {
+                            self.pending = Some(Convert(*from, *to));
+                        }
+                    });
+                    ui.separator();
+                    ui.weak("人民币快捷换算");
+                    ui.columns(2, |cols| {
+                        for (i, ui) in cols.iter_mut().enumerate() {
+                            ui.weak(if i == 0 {
+                                "从元换出"
+                            } else {
+                                "折算为元"
+                            });
+                            for unit in [Unit::QianYuan, Unit::WanYuan, Unit::YiYuan] {
+                                let (from, to) = if i == 0 {
+                                    (Unit::Yuan, unit)
+                                } else {
+                                    (unit, Unit::Yuan)
+                                };
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 26.],
+                                        egui::Button::new(format!("{}  →  {}", from.label_zh(), to.label_zh())),
+                                    )
+                                    .clicked()
+                                {
+                                    self.pending = Some(Convert(from, to));
+                                }
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.weak("原单位仅用于无单位数值。有单位的行按实际单位换算，跳过锁定、目标相同或不兼容的行。");
+                });
+        }
+        if self.show_functions {
+            egui::Window::new("函数速查")
+                .open(&mut self.show_functions)
+                .default_width(430.)
+                .collapsible(false)
+                .resizable(false)
+                .show(ctx, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.function_filter)
+                            .hint_text("搜索函数：sin、正弦、进制…")
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.horizontal(|ui| {
+                        ui.weak("常量");
+                        for name in ["π", "pi", "e", "τ"] {
+                            if ui.add_sized([38., 26.], egui::Button::new(name)).clicked() {
+                                self.pending = Some(Insert(name.into()));
+                            }
+                        }
+                    });
+                    ui.weak("点名称插入函数或包裹选区，点右侧插入示例。");
+                    ui.separator();
+                    let filter = self.function_filter.trim().to_ascii_lowercase();
+                    egui::ScrollArea::vertical()
+                        .max_height((ctx.screen_rect().height() - 225.).clamp(102., 376.))
+                        .id_salt("functions-list")
+                        .show(ui, |ui| {
+                            let mut found = false;
+                            for &(en, zh, example) in crate::engine::catalog()
+                                .filter(|(en, zh, _)| en.contains(&filter) || zh.contains(&filter))
+                            {
+                                found = true;
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add_sized(
+                                            [86., 26.],
+                                            egui::Button::new(RichText::new(en).monospace()),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.pending = Some(Function(en));
+                                    }
+                                    if ui.selectable_label(false, zh).clicked() {
+                                        self.pending = Some(Function(zh));
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add_sized(
+                                                    [150., 26.],
+                                                    egui::Button::new(
+                                                        RichText::new(example).monospace(),
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.pending = Some(Insert(example.into()));
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                            if !found {
+                                ui.weak("没有匹配的函数");
+                            }
+                        });
+                });
+            if matches!(self.pending, Some(Insert(_) | Function(_))) {
+                self.show_functions = false;
+            }
+        }
+    }
+}
+
+fn about(ui: &mut egui::Ui) {
+    let accent = ui.visuals().hyperlink_color;
+    let texture = crate::chrome::brand(ui.ctx());
+    ui.add_space(8.);
+    ui.vertical_centered(|ui| {
+        ui.image((texture.id(), egui::vec2(72., 72.)));
+        ui.label(RichText::new(crate::DISPLAY_NAME).size(25.).strong());
+        ui.weak("即时计算器");
+    });
+    ui.add_space(6.);
+    settings_group(ui, "项目信息", |ui| {
+        egui::Grid::new("about-information")
+            .spacing(egui::vec2(28., 10.))
+            .show(ui, |ui| {
+                ui.weak("版本号");
+                ui.label(
+                    RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .strong()
+                        .color(accent),
+                );
+                ui.end_row();
+                ui.weak("作者");
+                ui.label(env!("CARGO_PKG_AUTHORS"));
+                ui.end_row();
+                ui.weak("GitHub");
+                let url = env!("CARGO_PKG_REPOSITORY");
+                ui.hyperlink_to(url, url)
+                    .on_hover_text("在默认浏览器中打开项目仓库");
+                ui.end_row();
+                ui.weak("许可证");
+                ui.label(env!("CARGO_PKG_LICENSE"));
+                ui.end_row();
+            });
+    });
+    ui.add_space(12.);
+    ui.vertical_centered(|ui| {
+        ui.hyperlink_to(
+            "基于 mangefox/Facit 项目深度重构",
+            "https://github.com/mangefox/facit",
+        )
+        .on_hover_text("在浏览器中打开原项目");
+    });
+}
+
+fn unit_combo(
+    ui: &mut egui::Ui,
+    id: &str,
+    selection: &mut Unit,
+    accept: impl Fn(Unit) -> bool,
+) -> bool {
+    let label = |unit: Unit| {
+        if unit.label_zh() == unit.symbol() {
+            unit.symbol().to_owned()
+        } else {
+            format!("{}   {}", unit.label_zh(), unit.symbol())
+        }
+    };
+    let before = *selection;
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label(*selection))
+        .width(220.)
+        .show_ui(ui, |ui| {
+            let mut group = None;
+            for &unit in Unit::ALL {
+                if !accept(unit) {
+                    continue;
+                }
+                if group != Some(unit.family()) {
+                    if group.is_some() {
+                        ui.separator();
+                    }
+                    group = Some(unit.family());
+                }
+                ui.selectable_value(selection, unit, label(unit));
+            }
+        });
+    *selection != before
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn right_numbers_default_on_for_legacy_settings_and_follow_checkbox() {
+        struct Storage(String);
+        impl eframe::Storage for Storage {
+            fn get_string(&self, _: &str) -> Option<String> {
+                Some(self.0.clone())
+            }
+            fn set_string(&mut self, _: &str, value: String) {
+                self.0 = value;
+            }
+            fn flush(&mut self) {}
+        }
+
+        // The line-number option must work independently of syntax highlighting.
+        let mut storage = Storage("(appearance:(enabled:false,font_size:17))".into());
+        let mut settings: Settings = eframe::get_value(&storage, eframe::APP_KEY).unwrap();
+        assert!(settings.appearance.show_right_numbers);
+        assert_eq!(settings.appearance.font_size(), 17.);
+
+        let ctx = egui::Context::default();
+        let render = |settings: &mut Settings, events| {
+            ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        ui.set_width(472.);
+                        settings.appearance.settings_ui(
+                            ui,
+                            AppearancePage::Colors,
+                            &mut settings.opacity,
+                        );
+                    });
+                },
+            )
+        };
+        let _ = render(&mut settings, vec![]);
+        let frame = render(&mut settings, vec![]);
+        let pos = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "右侧行号" => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .expect("右侧行号 checkbox is visible");
+        for expected in [false, true] {
+            for pressed in [true, false] {
+                let _ = render(
+                    &mut settings,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert_eq!(settings.appearance.show_right_numbers, expected);
+            eframe::set_value(&mut storage, eframe::APP_KEY, &settings);
+            settings = eframe::get_value(&storage, eframe::APP_KEY).unwrap();
+            assert_eq!(settings.appearance.show_right_numbers, expected);
+        }
+    }
+
+    #[test]
+    fn independent_settings_resize_and_close_without_closing_the_main_window() {
+        use std::{cell::Cell, rc::Rc};
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let closing = Rc::new(Cell::new(false));
+        let close = closing.clone();
+        egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+            let id = viewport.ids.this;
+            assert_eq!(id, settings_viewport_id());
+            assert_eq!(viewport.ids.parent, egui::ViewportId::ROOT);
+            assert_eq!(viewport.builder.resizable, Some(true));
+            let size = viewport.builder.inner_size.unwrap();
+            assert!(size.x > 580. && size.y > 400.);
+            let mut child = egui::RawInput {
+                viewport_id: id,
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let child_info = child.viewports.entry(id).or_default();
+            child_info.parent = Some(egui::ViewportId::ROOT);
+            if close.get() {
+                child_info.events.push(egui::ViewportEvent::Close);
+            }
+            let _ = ctx.run(child, |c| (viewport.viewport_ui_cb)(c));
+        });
+        let mut app = NotebookApp::default();
+        app.open_settings(&ctx);
+        ctx.data_mut(|d| {
+            d.insert_temp(SettingsTab::id(), SettingsTab::Appearance);
+            d.insert_temp(SettingsTab::Appearance.page_id(), AppearancePage::Fonts);
+        });
+        for end in [false, false, true] {
+            closing.set(end);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(580., 400.),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| {
+                let page = app.settings_window(ctx);
+                assert_eq!(ctx.viewport_id(), egui::ViewportId::ROOT);
+                if !end {
+                    let page = page.unwrap();
+                    assert!(page.content_size.y <= page.inner_rect.height() + 1.);
+                    assert!(page.content_size.x <= page.inner_rect.width() + 1.);
+                }
+            });
+            assert_eq!(app.show_settings, !end);
+            assert!(
+                !out.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::Close)
+            );
+        }
+    }
+
+    #[test]
+    fn settings_pages_fit_and_keep_their_size_at_minimum_window_size() {
+        check_pages(egui::vec2(580., 400.), false);
+    }
+
+    #[test]
+    fn settings_pages_fit_without_scrolling_at_default_window_size() {
+        check_pages(egui::vec2(980., 680.), true);
+    }
+
+    fn check_pages(size: egui::Vec2, no_scroll: bool) {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let mut app = NotebookApp::default();
+        app.open_hover_settings(&ctx);
+        assert!(app.show_settings);
+        assert!(matches!(
+            ctx.data(|d| d.get_temp(SettingsTab::id())),
+            Some(SettingsTab::Hover)
+        ));
+
+        let mut previous = None;
+        let mut check = |tab, label: &str| {
+            ctx.data_mut(|d| d.insert_temp(SettingsTab::id(), tab));
+            // The first frame gives egui the dimensions of the window and grid.
+            let mut bounds = None;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    app.toolbar(ctx);
+                    app.footer(ctx);
+                    let page = app.settings_window(ctx).unwrap();
+                    bounds = Some((page.content_size, page.inner_rect.size()));
+                });
+            }
+            if no_scroll {
+                let (content, viewport) = bounds.unwrap();
+                assert!(
+                    content.y <= viewport.y + 1. && content.x <= viewport.x + 1.,
+                    "{label}: content {content:?} does not fit {viewport:?}"
+                );
+            }
+            let rect = ctx.memory(|m| m.area_rect(egui::Id::new("设置"))).unwrap();
+            assert!(screen.contains_rect(rect), "{label}: {rect:?}");
+            if let Some(size) = previous.replace(rect.size()) {
+                assert!(
+                    (size - rect.size()).abs().max_elem() < 0.5,
+                    "{label}: {rect:?}"
+                );
+            }
+        };
+        for (tab, label) in SettingsTab::ALL {
+            match tab {
+                SettingsTab::General => {
+                    for (page, title) in GENERAL_PAGES {
+                        ctx.data_mut(|d| d.insert_temp(tab.page_id(), page));
+                        check(tab, title);
+                    }
+                }
+                SettingsTab::Appearance => {
+                    for (page, title) in APPEARANCE_PAGES {
+                        ctx.data_mut(|d| d.insert_temp(tab.page_id(), page));
+                        check(tab, title);
+                    }
+                }
+                SettingsTab::Help => {
+                    for (page, title) in HELP_PAGES {
+                        ctx.data_mut(|d| d.insert_temp(tab.page_id(), page));
+                        check(tab, title);
+                    }
+                }
+                _ => check(tab, label),
+            }
+        }
+        for bar in ["tools", "status"] {
+            let panel = egui::panel::PanelState::load(&ctx, egui::Id::new(bar)).unwrap();
+            assert!(screen.contains_rect(panel.rect), "{bar}: {:?}", panel.rect);
+        }
+    }
+}

@@ -1,4 +1,4 @@
-use facit::engine::{
+use linesum::engine::{
     Family, LineResult, Number, Unit, Value, evaluate_document, format_value,
     remove_thousands_separators,
 };
@@ -228,12 +228,18 @@ fn division_by_zero_is_infinity() {
 
 #[test]
 fn variables_flow_downward() {
-    assert_eq!(value("hours = 10\nrate = 50\nhours * rate").amount, 500.0);
+    assert_eq!(
+        value("work_hours = 10\nrate = 50\nwork_hours * rate").amount,
+        500.0
+    );
 }
 
 #[test]
 fn variables_reevaluate_from_source() {
-    assert_eq!(value("hours = 12\nrate = 50\nhours * rate").amount, 600.0);
+    assert_eq!(
+        value("work_hours = 12\nrate = 50\nwork_hours * rate").amount,
+        600.0
+    );
 }
 
 #[test]
