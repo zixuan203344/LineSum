@@ -198,6 +198,7 @@ impl NotebookApp {
                         egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
                     );
                 }
+                let mut target = None;
                 let output = scroll
                     .show(&mut child, |ui| {
                         let output = TextEdit::multiline(&mut self.document)
@@ -211,17 +212,27 @@ impl NotebookApp {
                             .frame(false)
                             .layouter(&mut layout)
                             .show(ui);
-                        if self.scroll_to_cursor {
+                        if std::mem::take(&mut self.scroll_to_cursor) {
                             let caret = output
                                 .galley
                                 .pos_from_ccursor(CCursor::new(self.caret))
-                                .translate(output.galley_pos.to_vec2());
-                            ui.scroll_to_rect(caret.expand(6.), None);
-                            self.scroll_to_cursor = false;
+                                .translate(output.galley_pos.to_vec2())
+                                .expand(6.);
+                            ui.scroll_to_rect_animation(
+                                caret,
+                                None,
+                                egui::style::ScrollAnimation::none(),
+                            );
+                            target = Some(caret);
                         }
                         output
                     })
                     .inner;
+                // The horizontal ScrollArea consumes both axes in egui, even
+                // though only its parent can scroll to the requested row.
+                if let Some(caret) = target {
+                    ui.scroll_to_rect_animation(caret, None, egui::style::ScrollAnimation::none());
+                }
                 let galley = &output.galley;
                 if !wrap && overflow != (galley.size().x > text_width) {
                     ctx.request_repaint();
@@ -660,35 +671,59 @@ impl NotebookApp {
     fn completion_popup(&mut self, ctx: &egui::Context, anchor: Rect) {
         let theme = self.settings.appearance.theme();
         const HEIGHT: f32 = 26.;
-        let bounds = ctx.screen_rect();
-        let bottom = bounds.bottom() - anchor.bottom();
-        let top = anchor.top() - bounds.top();
+        const GAP: f32 = 3.;
+        let bounds = ctx.screen_rect().shrink(6.);
+        let frame = egui::Frame::popup(&ctx.style());
+        let margin = frame.total_margin().sum();
+        let bottom = bounds.bottom() - anchor.bottom() - GAP;
+        let top = anchor.top() - bounds.top() - GAP;
         let count = self.candidates.len();
         let visible = count
-            .min(8)
-            .min(((bottom.max(top) - 20.) / HEIGHT).floor().max(1.) as usize);
-        let below = bottom >= visible as f32 * HEIGHT + 20. || bottom >= top;
-        let (pivot, pos) = if below {
-            (Align2::LEFT_TOP, anchor.left_bottom())
+            .min(10)
+            .min(((bottom.max(top) - margin.y) / HEIGHT).floor().max(1.) as usize);
+        let height = visible as f32 * HEIGHT;
+        let width = (bounds.width() - margin.x).clamp(1., 256.);
+        let size = vec2(width, height) + margin;
+        let y = if bottom >= size.y || bottom >= top {
+            anchor.bottom() + GAP
         } else {
-            (Align2::LEFT_BOTTOM, anchor.left_top())
+            anchor.top() - GAP - size.y
         };
-        let area = egui::Area::new(egui::Id::new("completions"))
+        // Area remembers the last list's size. Position and size this frame
+        // explicitly: a short prefix match must not cap the next list at
+        // ScrollArea's 64-point minimum or shift an upward popup over the caret.
+        let pos = pos2(
+            anchor
+                .left()
+                .min(bounds.right() - size.x)
+                .max(bounds.left()),
+            y.min(bounds.bottom() - size.y).max(bounds.top()),
+        );
+        let id = egui::Id::new("completions");
+        let resized = ctx.memory(|m| {
+            m.area_rect(id)
+                .is_some_and(|r| (r.height() - size.y).abs() > 1.)
+        });
+        let area = egui::Area::new(id)
             .order(egui::Order::Foreground)
-            .pivot(pivot)
+            .default_size(size)
             .fixed_pos(pos)
+            .constrain(false)
             .movable(false)
             .fade_in(false)
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(256.);
+                frame.show(ui, |ui| {
+                    ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 0.;
                     let mut scroll = egui::ScrollArea::vertical()
                         .id_salt("suggestions")
-                        .max_height(visible as f32 * HEIGHT)
-                        .auto_shrink([false, true]);
-                    // Recenter only on keyboard navigation. Leave wheel scrolling alone.
-                    if std::mem::take(&mut self.reveal_candidate) {
+                        .min_scrolled_height(height)
+                        .max_height(height)
+                        .auto_shrink([false, false]);
+                    // Keep keyboard selection visible on resize without stealing wheel scroll.
+                    if std::mem::take(&mut self.reveal_candidate)
+                        || resized && self.selected.is_some()
+                    {
                         let first = self
                             .selected
                             .unwrap_or(0)

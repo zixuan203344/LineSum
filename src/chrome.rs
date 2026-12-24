@@ -227,7 +227,7 @@ pub fn show_title_bar(
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 |ui| {
                     // Leave the brand and draggable strip clear at the 560 pt
-                    // minimum content width, even with all four text buttons.
+                    // minimum content width, even with all five text buttons.
                     ui.spacing_mut().item_spacing.x = 4.;
                     ui.spacing_mut().button_padding.x = 6.;
 
@@ -237,6 +237,9 @@ pub fn show_title_bar(
                         .changed()
                     {
                         ctx.request_repaint();
+                    }
+                    if ui.button("设置").on_hover_text("打开程序设置").clicked() {
+                        app.open_settings(ctx);
                     }
                     if ui
                         .button("导出")

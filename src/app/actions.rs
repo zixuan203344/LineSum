@@ -3,6 +3,39 @@ use Command::*;
 use egui::ImeEvent;
 
 impl NotebookApp {
+    /// Start typing at the end without submitting, formatting or carrying the
+    /// expression that happened to be active when the window was hidden.
+    #[cfg(any(windows, test))]
+    pub(super) fn focus_quick_entry(&mut self, ctx: &egui::Context) {
+        // An IME preedit lives in the current selection. Moving that selection
+        // before the commit would leave unfinished text in the document.
+        if self.ime || ctx.memory(|m| m.top_modal_layer().is_some()) {
+            return;
+        }
+        if self.search.is_open() {
+            self.search = Default::default();
+        }
+        ctx.memory_mut(|m| m.close_popup());
+        self.candidates.clear();
+        self.selected = None;
+        self.reveal_candidate = false;
+        self.hover = None;
+        self.preview = None;
+        self.ime_caret = None;
+
+        let last = self.book.rows.len() - 1;
+        let row = &self.book.rows[last];
+        if row.source.trim().is_empty() && !self.book.locks.contains(&last) {
+            self.set_cursor(ctx, row.start);
+        } else {
+            self.checkpoint(ctx);
+            self.document.push('\n');
+            self.finish(ctx, self.book.chars + 1);
+            self.checkpoint(ctx);
+        }
+        ctx.request_repaint();
+    }
+
     pub(super) fn checkpoint(&self, ctx: &egui::Context) {
         // Isolate a paste, conversion or other bulk command from nearby typing.
         let mut state = egui::TextEdit::load_state(ctx, editor_id()).unwrap_or_default();

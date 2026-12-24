@@ -4,6 +4,22 @@ use eframe::egui;
 use linesum::{DISPLAY_NAME, app::NotebookApp};
 
 fn main() -> eframe::Result<()> {
+    // Secondary launches must not open the document, load fonts, register a
+    // second hotkey or initialize another graphics device.
+    #[cfg(windows)]
+    let _instance = match linesum::instance::acquire_or_activate() {
+        Ok(Some(guard)) => guard,
+        Ok(None) => return Ok(()),
+        Err(error) => {
+            rfd::MessageDialog::new()
+                .set_title(DISPLAY_NAME)
+                .set_level(rfd::MessageLevel::Warning)
+                .set_description(format!("无法启动或唤起行算，请稍后重试。\n{error}"))
+                .show();
+            return Ok(());
+        }
+    };
+
     // Overlap the CJK font read with native window / graphics initialization.
     // If the worker cannot start, the UI uses the same lazy initializer.
     let _ = std::thread::Builder::new()

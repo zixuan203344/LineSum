@@ -7,6 +7,8 @@ pub mod engine;
 mod finance;
 mod font_list;
 mod inline_math;
+#[cfg(windows)]
+pub mod instance;
 mod math;
 mod notebook;
 mod radix;

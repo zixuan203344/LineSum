@@ -21,6 +21,7 @@ pub(crate) enum TrayAction {
     Hide,
     TogglePin,
     Settings,
+    QuickEntry,
     Quit,
 }
 

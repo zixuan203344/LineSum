@@ -410,6 +410,7 @@ impl eframe::App for NotebookApp {
                 }
                 TrayAction::TogglePin => self.settings.pin = !self.settings.pin,
                 TrayAction::Settings => self.open_settings(ctx),
+                TrayAction::QuickEntry => self.focus_quick_entry(ctx),
                 TrayAction::Quit => self.quit_requested = true,
                 TrayAction::Show => {} // handled directly by the native window
             }

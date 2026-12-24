@@ -1,4 +1,6 @@
 //! Exercise the same event stream used by eframe, without a native window.
+mod quick_entry;
+
 use super::*;
 use eframe::App;
 
@@ -948,13 +950,25 @@ fn constant_conflict_warns_only_for_edited_assignments_in_either_mode() {
 }
 
 #[test]
-fn title_pin_and_footer_search_are_operable_without_editing_the_document() {
+fn title_settings_and_pin_and_footer_search_work_without_editing_the_document() {
     let mut t = UiTest::new("3+4");
     let frame = t.frame(vec![], Modifiers::NONE);
     let pin = label_center(&frame, "置顶");
     let settings = label_center(&frame, "设置");
     let functions = label_center(&frame, "ƒx  函数速查");
-    assert!(pin.y < 65. && settings.y > 620. && settings.x < functions.x);
+    assert!(pin.y < 65. && (settings.y - pin.y).abs() < 1.);
+    assert!(label_center(&frame, "导出").x < settings.x && settings.x < pin.x);
+    assert!(functions.y > 620.);
+    assert_eq!(
+        frame
+            .shapes
+            .iter()
+            .filter(|s| {
+                matches!(&s.shape, egui::Shape::Text(text) if text.galley.text() == "设置")
+            })
+            .count(),
+        1
+    );
     t.click(pin);
     assert!(t.app.settings.pin && !t.app.show_settings);
     t.click(functions);
@@ -1173,4 +1187,70 @@ fn close_can_minimize_but_explicit_quit_still_saves_and_exits() {
     assert!(!exiting.contains(&egui::ViewportCommand::CancelClose));
     assert!(exiting.contains(&egui::ViewportCommand::Visible(false)));
     assert_eq!(t.app.document, "12+4");
+}
+
+#[test]
+fn completion_popup_grows_from_one_match_to_ten_above_a_low_caret() {
+    let mut t = UiTest::new(&format!("{}7米", "\n".repeat(14)));
+    t.text("转kilom");
+    t.run(vec![], Modifiers::NONE);
+    assert_eq!(t.app.candidates.len(), 1);
+    let popup = |t: &UiTest| {
+        t.ctx
+            .memory(|m| m.area_rect(egui::Id::new("completions")))
+            .unwrap()
+    };
+    let short = popup(&t);
+    for _ in 0..5 {
+        t.key(Key::Backspace, Modifiers::NONE);
+    }
+    assert!(t.app.candidates.len() > 10);
+    let tall = popup(&t);
+    assert!((tall.height() - short.height() - 9. * 26.).abs() < 1.);
+    let output = t.frame(vec![], Modifiers::NONE);
+    assert!(tall.bottom() < label_center(&output, "15").y, "{tall:?}");
+    let tenth = t.app.candidates[9].name.clone();
+    let target = label_center(&output, &tenth);
+    assert!(tall.contains(target));
+    t.click(target);
+    assert!(t.app.document.ends_with(&format!("7米转{tenth}")));
+}
+
+#[test]
+fn completion_popup_at_minimum_size_shows_complete_rows_and_scrolls_to_selection() {
+    let mut t = UiTest::new("\n\n\n\n7米");
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(580., 400.));
+    let frame = |t: &mut UiTest, events| {
+        let mut input = egui::RawInput {
+            screen_rect: Some(screen),
+            events,
+            ..Default::default()
+        };
+        t.app.raw_input_hook(&t.ctx, &mut input);
+        t.ctx.run(input, |ctx| {
+            t.app.update(ctx, &mut eframe::Frame::_new_kittest())
+        })
+    };
+    frame(&mut t, vec![Event::Text("转".into())]);
+    let output = frame(&mut t, vec![]);
+    let popup = t
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::new("completions")))
+        .unwrap();
+    assert!(screen.contains_rect(popup));
+    let margin = egui::Frame::popup(&t.ctx.style()).total_margin().sum().y;
+    let rows = (popup.height() - margin) / 26.;
+    assert!((5.0..10.0).contains(&rows) && rows.fract().abs() < 0.01);
+    assert!(popup.contains(label_center(&output, "公里")));
+    let last = t.app.candidates.last().unwrap().name.clone();
+    let up = Event::Key {
+        key: Key::ArrowUp,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let output = frame(&mut t, vec![up]);
+    assert_eq!(t.app.selected, Some(t.app.candidates.len() - 1));
+    assert!(popup.shrink(7.).contains(label_center(&output, &last)));
 }

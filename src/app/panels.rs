@@ -420,9 +420,6 @@ impl NotebookApp {
                             ctx.data_mut(|d| d.insert_temp(function_search_id(), true));
                             self.candidates.clear();
                         }
-                        if ui.button("设置").clicked() {
-                            self.open_settings(ctx);
-                        }
                         ui.separator();
                         let message = if let Some((name, _)) = &self.constant_alert {
                             format!("「{name}」是常量，请更换变量名")
@@ -1390,7 +1387,16 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing title control: {label}"))
         };
         let mut right = 0.;
-        for label in [env!("APP_ZH"), "−", "+", "列表", "导入", "导出", "置顶"] {
+        for label in [
+            env!("APP_ZH"),
+            "−",
+            "+",
+            "列表",
+            "导入",
+            "导出",
+            "设置",
+            "置顶",
+        ] {
             let rect = text_rect(label);
             assert!(
                 rect.left() > right && rect.right() < 580. - 10. - 3. * 46.,
@@ -1398,6 +1404,7 @@ mod tests {
             );
             right = rect.right();
         }
+        assert!((text_rect("设置").center().y - text_rect("置顶").center().y).abs() < 1.);
         let pos = text_rect("列表").center();
         let initial = app.files_shown();
         for shown in [!initial, initial] {

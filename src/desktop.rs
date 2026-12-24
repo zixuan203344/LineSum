@@ -179,6 +179,22 @@ mod windows {
     }
 
     impl DesktopSettings {
+        fn key_label(&self) -> String {
+            let mut label = String::new();
+            for (enabled, name) in [
+                (self.ctrl, "Ctrl+"),
+                (self.alt, "Alt+"),
+                (self.shift, "Shift+"),
+                (self.win, "Win+"),
+            ] {
+                if enabled {
+                    label.push_str(name);
+                }
+            }
+            label.push_str(&key_name(self.key));
+            label
+        }
+
         fn modifiers(&self) -> Result<u32, &'static str> {
             if !keys().any(|k| k == self.key) {
                 return Err("请重新选择快捷键。");
@@ -215,7 +231,11 @@ mod windows {
         pub fn hotkey_ui(&mut self, ui: &mut egui::Ui, settings: &mut DesktopSettings) {
             use crate::syntax::settings_group;
             settings_group(ui, "全局热键", |ui| {
-                ui.checkbox(&mut settings.hotkey, "全局快捷键唤起 / 收起窗口");
+                ui.horizontal_wrapped(|ui| {
+                    let label = format!("启用 {} 快捷唤起", settings.key_label());
+                    ui.checkbox(&mut settings.hotkey, label);
+                    ui.weak("按一次聚焦末尾空行，再按收起窗口。");
+                });
                 if settings.hotkey {
                     ui.horizontal_wrapped(|ui| {
                         ui.checkbox(&mut settings.ctrl, "Ctrl");
@@ -360,10 +380,14 @@ mod windows {
             if SetWindowSubclass(hwnd, Some(window_proc), ID, flags) == 0 {
                 remove(hwnd, flags);
                 errors.push("窗口消息注册失败。");
-            } else if flags & START_HIDDEN != 0 {
-                // Fallback after eframe's first paint if Windows ignored a
-                // visibility change. A prior restore cancels this message.
-                PostMessageW(hwnd, HIDE_ON_LAUNCH, 0, 0);
+            } else {
+                if !crate::instance::attach(hwnd) {
+                    errors.push("注册单实例唤起窗口失败。");
+                }
+                if flags & START_HIDDEN != 0 {
+                    // A prior restore cancels this message.
+                    PostMessageW(hwnd, HIDE_ON_LAUNCH, 0, 0);
+                }
             }
         }
         if errors.is_empty() {
@@ -375,6 +399,7 @@ mod windows {
 
     fn remove(hwnd: HWND, flags: usize) {
         // Only release registrations owned by this window and this subclass.
+        crate::instance::detach(hwnd);
         tray::take(hwnd);
         unsafe {
             RemoveWindowSubclass(hwnd, Some(window_proc), ID);
@@ -572,13 +597,25 @@ mod windows {
                 match message {
                     WM_ACTIVATE if wparam as u32 & 0xffff == WA_INACTIVE => collapse(hwnd, flags),
                     WM_MOUSELEAVE if GetForegroundWindow() != hwnd => collapse(hwnd, flags),
-                    WM_MOUSEMOVE | WM_NCMOUSEMOVE | WM_ACTIVATE | WM_ENTERSIZEMOVE | WM_SIZE
-                    | WM_DISPLAYCHANGE | WM_HOTKEY => expand(hwnd, flags),
+                    WM_MOUSEMOVE
+                    | WM_NCMOUSEMOVE
+                    | WM_ACTIVATE
+                    | WM_ENTERSIZEMOVE
+                    | WM_SIZE
+                    | WM_DISPLAYCHANGE
+                    | WM_HOTKEY
+                    | crate::instance::ACTIVATE => expand(hwnd, flags),
                     TRAY_CLICK if lparam as u32 == WM_LBUTTONUP => expand(hwnd, flags),
                     _ => {}
                 }
             }
             match message {
+                crate::instance::ACTIVATE => {
+                    // A second launch is not a hotkey toggle. Preserve the
+                    // document and selection even if we are already active.
+                    restore(hwnd);
+                    return 0;
+                }
                 WM_HOTKEY if wparam == ID && flags & HOTKEY != 0 => {
                     if GetForegroundWindow() == hwnd
                         && IsIconic(hwnd) == 0
@@ -587,6 +624,7 @@ mod windows {
                         ShowWindow(hwnd, SW_MINIMIZE);
                     } else {
                         restore(hwnd);
+                        tray::post(hwnd, TrayAction::QuickEntry);
                     }
                     return 0;
                 }
@@ -665,6 +703,97 @@ mod windows {
     mod tests {
         use super::*;
 
+        // Explicitly run on an interactive desktop. Test builds have their
+        // own mutex and HWND marker and never signal an installed LineSum.
+        #[test]
+        #[ignore = "uses a temporary native window and a second test process"]
+        fn native_relaunch_and_quick_entry() {
+            use crate::instance::{ACTIVATE, acquire_or_activate, attach};
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+                WS_OVERLAPPEDWINDOW,
+            };
+            const CHILD: &str = "LINESUM_TEST_SECOND_LAUNCH";
+            if std::env::var_os(CHILD).is_some() {
+                assert!(acquire_or_activate().unwrap().is_none());
+                return;
+            }
+            let _primary = acquire_or_activate().unwrap().unwrap();
+            unsafe {
+                let hwnd = CreateWindowExW(
+                    0,
+                    w!("STATIC"),
+                    w!("LineSum · 启动测试"),
+                    WS_OVERLAPPEDWINDOW,
+                    120,
+                    120,
+                    360,
+                    120,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                    ptr::null(),
+                );
+                assert!(!hwnd.is_null());
+                // Deliver the same message as a hotkey without taking over
+                // any of the user's actual keyboard shortcuts.
+                assert_ne!(
+                    SetWindowSubclass(
+                        hwnd,
+                        Some(window_proc),
+                        ID,
+                        ATTACHED | HOTKEY | START_HIDDEN
+                    ),
+                    0
+                );
+                assert!(attach(hwnd));
+                let relaunch = || {
+                    let child = std::process::Command::new(std::env::current_exe().unwrap())
+                        .args([
+                            "--ignored",
+                            "--exact",
+                            "desktop::windows::tests::native_relaunch_and_quick_entry",
+                        ])
+                        .env(CHILD, "1")
+                        .status()
+                        .unwrap();
+                    assert!(child.success());
+                    let mut msg = MSG::default();
+                    assert_ne!(
+                        PeekMessageW(&mut msg, hwnd, ACTIVATE, ACTIVATE, PM_REMOVE),
+                        0
+                    );
+                    DispatchMessageW(&msg);
+                    assert_ne!(IsWindowVisible(hwnd), 0);
+                    assert_eq!(IsIconic(hwnd), 0);
+                    assert_eq!(registered(hwnd) & START_HIDDEN, 0);
+                    assert_eq!(tray::take(hwnd), None);
+                    eprintln!(
+                        "relaunch: restored, foreground={}",
+                        GetForegroundWindow() == hwnd
+                    );
+                };
+                relaunch(); // silent launch
+                relaunch(); // repeated activation is never a toggle
+                ShowWindow(hwnd, SW_MINIMIZE);
+                assert_ne!(IsIconic(hwnd), 0);
+                relaunch(); // taskbar
+                ShowWindow(hwnd, SW_MINIMIZE);
+                ShowWindow(hwnd, SW_HIDE);
+                relaunch(); // tray
+                ShowWindow(hwnd, SW_HIDE);
+                SendMessageW(hwnd, WM_HOTKEY, ID, 0);
+                assert_ne!(IsWindowVisible(hwnd), 0);
+                assert_eq!(tray::take(hwnd), Some(TrayAction::QuickEntry));
+                if GetForegroundWindow() == hwnd {
+                    SendMessageW(hwnd, WM_HOTKEY, ID, 0);
+                    assert_ne!(IsIconic(hwnd), 0);
+                    assert_eq!(tray::take(hwnd), None);
+                }
+                DestroyWindow(hwnd);
+            }
+        }
+
         #[test]
         fn silent_launch_suppresses_only_first_show_and_visible_style() {
             let mut pos = WINDOWPOS {
@@ -741,11 +870,13 @@ mod windows {
             let mut settings = DesktopSettings::default();
             assert!(!settings.hotkey && !settings.tray);
             assert_eq!(key_name(settings.key), "F8");
+            assert_eq!(settings.key_label(), "F8");
             assert_eq!(settings.modifiers(), Ok(MOD_NOREPEAT));
             settings.key = VK_A;
             assert!(settings.modifiers().is_err());
             settings.ctrl = true;
             settings.shift = true;
+            assert_eq!(settings.key_label(), "Ctrl+Shift+A");
             assert_eq!(
                 settings.modifiers(),
                 Ok(MOD_NOREPEAT | MOD_CONTROL | MOD_SHIFT)

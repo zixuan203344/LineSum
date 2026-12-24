@@ -15,15 +15,17 @@
 
 行算是一款原生桌面计算笔记本。左侧保留算式、变量和备注，右侧对齐显示结果。修改一处单价或税率，引用它的后续算式会一起更新。文档以普通 UTF-8 文本保存，日常计算无需联网。
 
-## 下载行算 v0.1.1 · Windows x64
+## 下载行算 v0.1.2 · Windows x64
 
-**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.1/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.1/LineSum-v0.1.1-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.1)
+**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.2/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.2/LineSum-v0.1.2-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.2)
 
 两种下载方式任选其一。单文件版直接运行，ZIP 版先解压再运行 `LineSum.exe`，无需安装。
 
 **整行删除**：点击右侧行号选中算式，按 `Delete` 删除整行。**系统托盘**：运行时图标常驻，单击恢复窗口，右键可隐藏、置顶、打开设置或保存并退出。
 
-> **v0.1.1 更新**：在「设置 → 关于」可检查更新，在「常规」可编辑自动保存路径，全局变量可单独配色。标题栏可切换列表和置顶，设置移至右下角。行末回车会优先使用下方空行，否则插入一行。下方截图及演示录制于 v0.1.0。
+> **v0.1.2 更新**：Windows 下再次双击只会把原窗口带到前台，保留编辑位置。在「设置 → 常规 → 快捷键」启用 `F8`，可一键唤起并在末尾空行输入，再按收起。支持自定义按键。补全框现在最多显示 10 个完整候选。
+>
+> 「设置」在标题栏「置顶」左侧。可在「关于」检查更新，在「常规」编辑保存路径。下方截图及演示录制于 v0.1.0。
 >
 > 新增百分比运算（`100+10%` 得 110，`100元×13%` 得 13 元）、温度换算（`32°F 转 ℃` 得 0 ℃）和常用数学常量。长算式可自动折行；历史记录使用整行宽度，工具窗口按 `Esc` 关闭。启动时并行加载中文字体，Windows 可选静默启动到系统托盘。
 >

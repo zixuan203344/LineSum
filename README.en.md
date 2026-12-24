@@ -6,11 +6,13 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.1 for Windows x64
+## Download LineSum v0.1.2 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.1/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.1/LineSum-v0.1.1-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.1)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.2/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.2/LineSum-v0.1.2-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.2)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
+
+Windows runs one instance per login session. Launching the executable again restores the existing window from the background, taskbar or tray without moving the caret. For quick entry, enable `F8` under **设置 → 常规 → 快捷键**. It focuses the last blank line or creates one as needed. The completion popup fits up to ten whole suggestions above or below the caret.
 
 Click a right-hand line number to select the expression. **Delete** removes whole selected lines, just the selected text for partial selections, or the next character at a caret. **Ctrl+Z** undoes the edit.
 
@@ -101,7 +103,7 @@ Inline `$...$` spans display common LaTeX math, including fractions, scripts, ro
 | --- | --- |
 | 启动与窗口 | Start at Windows sign-in, launch silently to the tray (静默启动), check for updates on startup, pin the window or enable edge hiding. Silent launch applies to manual launches too. Click the tray icon to restore. The close button can separately exit or minimize to the taskbar or tray. |
 | 文件与保存 | Check or change the autosave path, show the file list, create a document or add files. |
-| 快捷键 | Review shortcuts and optionally register a Windows global hotkey (initially `F8`) to show or hide LineSum. |
+| 快捷键 | Enable the optional Windows quick-entry hotkey (default `F8`). Press once to focus a blank line at the end, and again to minimize. Change the key or modifiers here. |
 
 On Windows x64, **关于 → 检查更新** checks the latest stable GitHub release. Automatic checks are off by default. If enabled, they run in the background after startup. Review the notes and choose **下载并更新** to download and check the size and SHA-256 before replacing the executable. The previous version is kept as a backup. Exit and reopen LineSum to use the new version.
 
@@ -136,7 +138,7 @@ Unit names and constants are reserved. Rename variables such as `hours` to `work
 
 Addition and subtraction interpret bare numbers in the matching base unit: metres, grams, seconds, metres per second, square metres, cubic metres or the relevant currency. For example, `1 km + 500` gives 1.5 km. In mixed CNY expressions the base and display unit is yuan: `11,000 + 60,000 + 200万元` gives 2,071,000 yuan. With explicit units the first unit determines the display. Statistics and document totals follow the same base-unit rules; document totals always normalize CNY to yuan. Incompatible sums, different currencies and unsupported compound units give errors rather than silently discarding units.
 
-The title bar includes the pin toggle. Settings are next to the function search at the bottom right. Each theme has independent colors for local variables, globals and units. Assigning to a constant flashes a warning in the status bar.
+Settings are immediately to the left of the pin toggle in the title bar. Each theme has independent colors for local variables, globals and units. Assigning to a constant flashes a warning in the status bar.
 
 ## Files and autosave
 
