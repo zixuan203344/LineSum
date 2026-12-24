@@ -9,11 +9,19 @@
 <p align="center">
   <a href="README.zh-CN.md">使用手册</a> ·
   <a href="README.en.md">English</a> ·
-  <a href="https://github.com/zixuan203344/LineSum/releases">版本发布</a> ·
+  <a href="https://github.com/zixuan203344/LineSum/releases">所有版本</a> ·
   <a href="https://github.com/zixuan203344/LineSum/issues">反馈问题</a>
 </p>
 
 行算是一款原生桌面计算笔记本。左侧保留算式、变量和备注，右侧对齐显示结果。修改一处单价或税率，引用它的后续算式会一起更新。文档以普通 UTF-8 文本保存，日常计算无需联网。
+
+## 下载行算 v0.1.0 · Windows x64
+
+**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum-v0.1.0-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.0)
+
+两种下载方式任选其一。单文件版直接运行，ZIP 版先解压再运行 `LineSum.exe`，无需安装。
+
+![行算主界面：左侧输入算式，右侧逐行显示结果](assets/screenshots/main.png)
 
 ## 从一张报价单开始
 
@@ -33,6 +41,10 @@
 
 初始含税金额分别为 **1,130 元**和 **271.20 元**。`单价`、`数量` 只在各自分组内有效；`@税率` 在同一份文档中跨组生效。单击分隔行折叠，双击重命名。
 
+**操作演示**：修改税率后，两组金额同步更新；输入拼音补全中文单位，再用「转」选择换算目标。
+
+![行算演示：税率联动计算、拼音补全和中文单位换算](assets/screenshots/demo.gif)
+
 ## 日常用法
 
 | 用途 | 在输入区试一试 |
@@ -43,12 +55,28 @@
 | 进制转换 | `hex(255)` → `0xFF`。顶部可切换十进制、十六进制、八进制、二进制。 |
 | 公式注释 | `1 / 2  $\frac{1}{2}$` 的计算结果是 0.5。移入公式编辑源码，移出自动排版。`$48` 仍表示美元。 |
 
-## 安装与文档
+## 文档与设置
 
-- **Windows x64**：从[发布页](https://github.com/zixuan203344/LineSum/releases)取得 `LineSum.exe` 后直接运行。若暂无预编译版本，可用下方命令构建。
 - **自动保存**：新用户默认使用程序旁的 `LineSum.txt`。升级时若仅有旧版 `facit.txt`，会直接沿用。可在「设置 → 常规 → 文件与保存」更改位置。
 - **文件列表**：按 `Ctrl+Shift+F` 展开侧栏，双击切换文档，右键重命名、存档或移除。存档和移除不删除原文件。
 - **外观**：六套主题，支持独立设置中文、数值与界面字体，以及分组底色、行间隔线、结果行号和窗口阴影。
+
+<details>
+<summary>查看独立设置窗口</summary>
+
+设置窗口按内容最高的页面自动调整初始高度，切换标签时保持窗口大小。屏幕空间不足时可滚动查看。
+
+**字体与行距**：分别选择数值、中文与程序界面字体。
+
+![行算的独立设置窗口与分类标签](assets/screenshots/settings.png)
+
+**主题配色**：六种主题可单独设置语法高亮颜色。
+
+![行算主题和自定义高亮颜色](assets/screenshots/themes.png)
+
+</details>
+
+## 常用快捷键
 
 | 快捷键 | 操作 | 快捷键 | 操作 |
 | --- | --- | --- | --- |

@@ -2,11 +2,17 @@
 
 [中文首页](README.md) · [中文使用说明](README.zh-CN.md)
 
-This version has a Simplified Chinese interface. Existing English expressions and text documents are supported. Build this checkout for the new features; upstream release binaries may differ.
-
-LineSum is a fast, native calculation notebook inspired by Numi. Write calculations as text and see every result update immediately in an aligned column.
+LineSum is a native calculation notebook inspired by Numi. Write calculations as text on the left and see the results update on the right. The interface is in Simplified Chinese. You can use English expressions, mix Chinese and English units, and open existing text documents.
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
+
+## Download LineSum v0.1.0 for Windows x64
+
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum-v0.1.0-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.0)
+
+Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
+
+![LineSum main window with expressions on the left and aligned results on the right](assets/screenshots/main.png)
 
 ## Highlights
 
@@ -64,13 +70,28 @@ Click DEG/RAD in the toolbar to change the trigonometric angle mode. The adjacen
 
 Type `---` on its own line to start a section. Click the divider to fold the following group without affecting evaluation. Double-click to rename it; the saved text becomes `--- [Name]`. Local names (`rate`) and previous-result shortcuts reset at each divider. Globals keep the `@` prefix in both definitions and references: `@rate = 0.13`, then `100 * @rate` in a later section.
 
+**Demo:** Change the tax rate to update totals across sections, type pinyin to complete a Chinese unit name, and use `转` to see compatible conversions.
+
+![LineSum recalculating totals, completing a unit name from pinyin and converting units](assets/screenshots/demo.gif)
+
 Click a result to copy it and highlight the expression. Click the right-hand line number to navigate without copying. Press `Ctrl+F` to search input, results or both. Search supports highlighting, case sensitivity, regular expressions and restricting matches to the original selection. Replace Current and Replace All affect unlocked input only.
 
 Inline `$...$` spans display common LaTeX math, including fractions, scripts, roots and matrices. Move the caret inside to see the source. Formulas are display annotations, not executable expressions. Currency input such as `$48 + $12` remains supported.
 
 ## Settings
 
-**设置** opens a separate, resizable window. Closing it leaves the notebook open. Under **常规** (General):
+**设置** opens a separate, resizable window. Its initial height fits the tallest settings page where screen space allows. Switching tabs keeps the window size stable, and smaller screens can scroll. Closing Settings leaves the notebook open.
+
+<details>
+<summary>View the Settings window</summary>
+
+![LineSum settings window with grouped controls and category tabs](assets/screenshots/settings.png)
+
+![Six themes and per-theme syntax highlighting](assets/screenshots/themes.png)
+
+</details>
+
+Under **常规** (General):
 
 | Page | Controls |
 | --- | --- |
@@ -105,9 +126,7 @@ Unit names and constants are reserved. Rename variables such as `hours` to `work
 
 Currency exchange rates are deliberately not included. Most mixed unit operations without a defined conversion retain Facit's arithmetic on displayed magnitudes. Adding or subtracting CNY and an incompatible unit is rejected, and document totals also reject incompatible units.
 
-## Download and portability
-
-Run `dist/LineSum.exe` for this Windows build, or build it locally as described below. The Microsoft C runtime is statically linked; only standard Windows system libraries are required.
+## Files and autosave
 
 New installations save to `LineSum.txt` beside the executable. If it is absent, an existing `facit.txt` is used in place without renaming or copying it. **Save As** (另存为) or **Change save location** (更改保存位置) writes a copy and switches autosave to it. LineSum remembers the last active file. Back up your `.txt` files when upgrading; settings, file list, caret positions, locks and history are stored separately in the local user profile.
 

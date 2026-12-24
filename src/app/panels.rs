@@ -56,13 +56,62 @@ fn settings_viewport_id() -> egui::ViewportId {
     egui::ViewportId::from_hash_of("facit-settings")
 }
 
-fn settings_builder(ctx: &egui::Context) -> egui::ViewportBuilder {
+const SETTINGS_MARGIN: i8 = 14;
+const SETTINGS_INSETS: f32 = 2. * SETTINGS_MARGIN as f32;
+
+// The all-pages layout test exercises every tab at this size. Fonts with
+// separate Latin and Chinese selectors is the tallest normal layout. Reserve
+// both selectors even in unified mode so toggling it needs no window resize.
+// A long, wrapped document path can make Files taller. Measure only text here:
+// a hidden pass over live controls would also consume input and query Windows.
+fn settings_height(ctx: &egui::Context, width: f32, path: &std::path::Path) -> f32 {
+    let style = ctx.style();
+    let body = egui::TextStyle::Body.resolve(&style);
+    let padding = 2. * style.spacing.button_padding.y;
+    let group_width = width - SETTINGS_INSETS - 22.;
+    ctx.fonts(|fonts| {
+        let text_height = |text: &str, font: FontId| {
+            fonts
+                .layout(text.to_owned(), font, Color32::WHITE, group_width)
+                .size()
+                .y
+        };
+        let label = text_height("界面字体", body.clone());
+        let title = text_height("字号与行距", FontId::proportional(13.));
+        let button = (label + padding).max(22.);
+        let navigation = button.max(28.) + (title + padding).max(24.) + 18.;
+        // Group frame + title, gaps between groups, then title/row gaps.
+        let groups = |count: f32, rows: f32| count * (18. + title) + (count - 1.) * 9. + rows * 5.;
+        let font_page = groups(4., 9.)
+            + 3. * button.max(24.)
+            + 3. * button.max(26.)
+            + 30. // expression preview
+            + label
+            + label.max(22.);
+        let file_page = groups(2., 7.)
+            + 2. * button
+            + label.max(22.)
+            + 3. * label
+            + text_height(
+                &path.file_name().unwrap_or_default().to_string_lossy(),
+                body.clone(),
+            )
+            + text_height(&path.to_string_lossy(), body);
+        // Small allowance for rounding rows independently at fractional DPI.
+        (SETTINGS_INSETS + navigation + font_page.max(file_page) + 8.).ceil()
+    })
+}
+
+fn settings_builder(ctx: &egui::Context, path: &std::path::Path) -> egui::ViewportBuilder {
     let (parent, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
-    let preferred = egui::vec2(660., 680.);
-    let minimum = egui::vec2(540., 420.);
-    let size = monitor.map_or(preferred, |m| {
-        (m - egui::vec2(64., 106.)).min(preferred).max(minimum)
+    let available = monitor.map_or(egui::Vec2::INFINITY, |m| {
+        (m - egui::vec2(64., 106.)).max(egui::vec2(320., 190.))
     });
+    let minimum = egui::vec2(540., 420.).min(available);
+    let width = 660_f32.min(available.x);
+    let size = egui::vec2(width, settings_height(ctx, width, path))
+        .min(available)
+        .max(minimum);
     let mut builder = egui::ViewportBuilder::default()
         .with_title(concat!(env!("APP_ZH"), " · 设置"))
         .with_icon(crate::app_icon())
@@ -508,13 +557,14 @@ impl NotebookApp {
         // even when the main window is moved, docked, or maximized.
         let builder = self
             .settings_viewport
-            .get_or_insert_with(|| settings_builder(ctx))
+            .get_or_insert_with(|| settings_builder(ctx, &self.document_path))
             .clone()
             .with_window_level(if self.settings.pin {
                 egui::WindowLevel::AlwaysOnTop
             } else {
                 egui::WindowLevel::Normal
             });
+        let fitted_height = builder.inner_size.unwrap().y - SETTINGS_INSETS;
         let previous = self.settings.appearance.clone();
         let id = settings_viewport_id();
         let page = ctx.show_viewport_immediate(id, builder, |ctx, class| {
@@ -523,7 +573,7 @@ impl NotebookApp {
                 let screen = ctx.screen_rect();
                 let size = egui::vec2(
                     (screen.width() - 88.).clamp(472., 608.),
-                    (screen.height() - 82.).clamp(190., 580.),
+                    (screen.height() - 82.).min(fitted_height).max(190.),
                 );
                 let mut open = true;
                 let page = egui::Window::new("设置")
@@ -548,7 +598,8 @@ impl NotebookApp {
             let escape_free = !ctx.memory(|m| m.any_popup_open() || m.focused().is_some());
             let panel = egui::CentralPanel::default()
                 .frame(
-                    egui::Frame::central_panel(&ctx.style()).inner_margin(egui::Margin::same(14)),
+                    egui::Frame::central_panel(&ctx.style())
+                        .inner_margin(egui::Margin::same(SETTINGS_MARGIN)),
                 )
                 .show(ctx, |ui| self.settings_content(ui));
             // Give active text fields, drop-downs and popups first use of Esc.
@@ -1015,12 +1066,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn independent_settings_resize_and_close_without_closing_the_main_window() {
-        use std::{cell::Cell, rc::Rc};
-        let ctx = egui::Context::default();
+    fn native_renderer(ctx: &egui::Context) -> std::rc::Rc<std::cell::Cell<bool>> {
         ctx.set_embed_viewports(false);
-        let closing = Rc::new(Cell::new(false));
+        let closing = std::rc::Rc::new(std::cell::Cell::new(false));
         let close = closing.clone();
         egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
             let id = viewport.ids.this;
@@ -1041,6 +1089,13 @@ mod tests {
             }
             let _ = ctx.run(child, |c| (viewport.viewport_ui_cb)(c));
         });
+        closing
+    }
+
+    #[test]
+    fn independent_settings_resize_and_close_without_closing_the_main_window() {
+        let ctx = egui::Context::default();
+        let closing = native_renderer(&ctx);
         let mut app = NotebookApp::default();
         app.open_settings(&ctx);
         ctx.data_mut(|d| {
@@ -1076,17 +1131,50 @@ mod tests {
 
     #[test]
     fn settings_pages_fit_and_keep_their_size_at_minimum_window_size() {
-        check_pages(egui::vec2(580., 400.), false);
+        check_pages(egui::vec2(580., 400.), false, false);
     }
 
     #[test]
     fn settings_pages_fit_without_scrolling_at_default_window_size() {
-        check_pages(egui::vec2(980., 680.), true);
+        check_pages(egui::vec2(980., 680.), true, false);
     }
 
-    fn check_pages(size: egui::Vec2, no_scroll: bool) {
+    #[test]
+    fn independent_settings_fit_the_tallest_page_on_every_tab() {
+        check_pages(egui::vec2(580., 400.), true, true);
+    }
+
+    #[test]
+    fn settings_allow_for_wrapped_paths_and_respect_small_secondary_monitors() {
         let ctx = egui::Context::default();
         configure_style(&ctx);
+        let mut input = egui::RawInput::default();
+        let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+        viewport.monitor_size = Some(egui::vec2(720., 480.));
+        viewport.outer_rect = Some(egui::Rect::from_min_size(
+            egui::pos2(-650., 20.),
+            egui::vec2(580., 400.),
+        ));
+        let long_path = PathBuf::from("月度明细/".repeat(200)).join("账单.txt");
+        let _ = ctx.run(input, |ctx| {
+            assert!(
+                settings_height(ctx, 660., &long_path)
+                    > settings_height(ctx, 660., std::path::Path::new("账单.txt"))
+            );
+            let builder = settings_builder(ctx, &long_path);
+            let size = builder.inner_size.unwrap();
+            assert!(size.y <= 480. - 106.);
+            assert!(builder.min_inner_size.unwrap().y <= size.y);
+            assert!(builder.position.unwrap().x + size.x < 0.);
+        });
+    }
+
+    fn check_pages(size: egui::Vec2, no_scroll: bool, native: bool) {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        if native {
+            native_renderer(&ctx);
+        }
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
         let mut app = NotebookApp::default();
         app.open_hover_settings(&ctx);
@@ -1097,6 +1185,7 @@ mod tests {
         ));
 
         let mut previous = None;
+        let mut smallest_gap = f32::INFINITY;
         let mut check = |tab, label: &str| {
             ctx.data_mut(|d| d.insert_temp(SettingsTab::id(), tab));
             // The first frame gives egui the dimensions of the window and grid.
@@ -1115,17 +1204,23 @@ mod tests {
             }
             if no_scroll {
                 let (content, viewport) = bounds.unwrap();
+                smallest_gap = smallest_gap.min(viewport.y - content.y);
                 assert!(
                     content.y <= viewport.y + 1. && content.x <= viewport.x + 1.,
                     "{label}: content {content:?} does not fit {viewport:?}"
                 );
             }
-            let rect = ctx.memory(|m| m.area_rect(egui::Id::new("设置"))).unwrap();
-            assert!(screen.contains_rect(rect), "{label}: {rect:?}");
-            if let Some(size) = previous.replace(rect.size()) {
+            let current = if native {
+                app.settings_viewport.as_ref().unwrap().inner_size.unwrap()
+            } else {
+                let rect = ctx.memory(|m| m.area_rect(egui::Id::new("设置"))).unwrap();
+                assert!(screen.contains_rect(rect), "{label}: {rect:?}");
+                rect.size()
+            };
+            if let Some(size) = previous.replace(current) {
                 assert!(
-                    (size - rect.size()).abs().max_elem() < 0.5,
-                    "{label}: {rect:?}"
+                    (size - current).abs().max_elem() < 0.5,
+                    "{label}: {current:?}"
                 );
             }
         };
@@ -1151,6 +1246,18 @@ mod tests {
                 }
                 _ => check(tab, label),
             }
+        }
+        if no_scroll {
+            assert!(smallest_gap <= 16., "unused height: {smallest_gap}");
+            assert!(
+                app.settings_viewport
+                    .as_ref()
+                    .unwrap()
+                    .inner_size
+                    .unwrap()
+                    .y
+                    < 600.
+            );
         }
         for bar in ["tools", "status"] {
             let panel = egui::panel::PanelState::load(&ctx, egui::Id::new(bar)).unwrap();

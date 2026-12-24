@@ -14,8 +14,28 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo build --release --locked
-      - name: Publish release
+      - name: Build Windows package
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $icon = Get-ChildItem 'target/release/build/linesum-*/out/LineSum.ico' |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (!$icon) { throw 'Missing LineSum application icon' }
+          $files = @(
+            'target/release/LineSum.exe'
+            $icon.FullName
+            (Join-Path $icon.DirectoryName 'LineSum-document.ico')
+            'README.zh-CN.md'
+            'LICENSE'
+          )
+          Compress-Archive -LiteralPath $files -DestinationPath "LineSum-$env:GITHUB_REF_NAME-windows-x64.zip"
+      - name: Publish tagged builds unless already released
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME target/release/LineSum.exe README.zh-CN.md LICENSE --generate-notes --title "行算 · LineSum $env:GITHUB_REF_NAME"
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release view $tag --json tagName
+          if ($LASTEXITCODE -eq 0) { exit 0 }
+          gh release create $tag target/release/LineSum.exe "LineSum-$tag-windows-x64.zip" README.zh-CN.md LICENSE --verify-tag --generate-notes --title "行算 · LineSum $tag"

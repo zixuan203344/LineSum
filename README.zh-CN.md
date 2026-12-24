@@ -1,6 +1,14 @@
 # 行算 · LineSum 即时计算器
 
-Windows 发布版直接运行 `dist/LineSum.exe`。自行编译时，用 Windows MSVC 工具链执行 `cargo build --release --locked`，运行 `target/release/LineSum.exe`。更新前请备份已有的计算文档。
+[返回首页](README.md) · [English](README.en.md)
+
+## 下载与运行 · v0.1.0（Windows x64）
+
+**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.0/LineSum-v0.1.0-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.0)
+
+单文件版下载后直接运行；ZIP 版请先解压，再运行 `LineSum.exe`。建议将程序放在有写入权限的文件夹，方便在程序旁自动保存。更新前请备份已有的计算文档。
+
+自行编译时，用 Windows MSVC 工具链执行 `cargo build --release --locked`，运行 `target/release/LineSum.exe`。
 
 ## 先试这几行
 
@@ -30,7 +38,7 @@ hex(255)       // 0xFF
 
 ## 设置与窗口
 
-点击标题栏「设置」打开独立窗口，可拖动边框调整大小。关闭设置不会退出主程序。「常规」分为四页：
+点击标题栏「设置」打开独立窗口。初始高度自动适配内容最高的页面，切换标签时窗口大小保持不变。屏幕空间不足时可滚动查看，也可以拖动边框调整大小。关闭设置不会退出主程序。「常规」分为四页：
 
 | 页面 | 用途 |
 | --- | --- |
