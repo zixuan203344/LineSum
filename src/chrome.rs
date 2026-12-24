@@ -226,7 +226,10 @@ pub fn show_title_bar(
                     .max_rect(app_controls_rect)
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 |ui| {
-                    ui.spacing_mut().item_spacing.x = 5.0;
+                    // Leave the brand and draggable strip clear at the 560 pt
+                    // minimum content width, even with all four text buttons.
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    ui.spacing_mut().button_padding.x = 6.;
 
                     if ui.button("设置").clicked() {
                         app.open_settings(ctx);
@@ -244,6 +247,18 @@ pub fn show_title_bar(
                         .clicked()
                     {
                         app.pending = Some(Command::Import);
+                    }
+                    let shown = app.files_shown();
+                    if ui
+                        .add(egui::Button::new("列表").selected(shown))
+                        .on_hover_text(if shown {
+                            "收起文件列表  Ctrl+Shift+F"
+                        } else {
+                            "显示文件列表  Ctrl+Shift+F"
+                        })
+                        .clicked()
+                    {
+                        app.toggle_files(ctx);
                     }
                     ui.separator();
                     let p = &mut app.settings.precision;

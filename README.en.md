@@ -91,14 +91,15 @@ Inline `$...$` spans display common LaTeX math, including fractions, scripts, ro
 
 </details>
 
-Under **常规** (General):
+The **0.1.1-dev source build** adds an optional updater and consolidates **常规** (General) into three pages. The public v0.1.0 downloads above predate these changes.
 
 | Page | Controls |
 | --- | --- |
-| 启动与窗口 | Start at Windows sign-in, keep the window on top, or collapse it at the screen edge on focus loss. |
+| 启动与窗口 | Start at Windows sign-in, check for updates on startup, pin the window or enable edge hiding. Choose whether closing the window exits or minimizes it to the taskbar or system tray. |
 | 文件与保存 | Check or change the autosave path, show the file list, create a document or add files. |
-| 关闭与最小化 | Choose whether Close or `Alt+F4` exits or minimizes the main window. Minimize to the taskbar or Windows tray. Click the tray icon to restore. |
 | 快捷键 | Review shortcuts and optionally register a Windows global hotkey (initially `F8`) to show or hide LineSum. |
+
+On Windows x64, **关于 → 检查更新** checks the latest stable GitHub release. Automatic checks are off by default. If enabled, they run in the background after startup. Review the notes and choose **下载并更新** to download and check the size and SHA-256 before replacing the executable. The previous version is kept as a backup. Exit and reopen LineSum to use the new version.
 
 Under **外观** (Appearance):
 
@@ -128,7 +129,7 @@ Currency exchange rates are deliberately not included. Most mixed unit operation
 
 ## Files and autosave
 
-New installations save to `LineSum.txt` beside the executable. If it is absent, an existing `facit.txt` is used in place without renaming or copying it. **Save As** (另存为) or **Change save location** (更改保存位置) writes a copy and switches autosave to it. LineSum remembers the last active file. Back up your `.txt` files when upgrading; settings, file list, caret positions, locks and history are stored separately in the local user profile.
+New installations save to `LineSum.txt` beside the executable. If it is absent, an existing `facit.txt` is used in place without renaming or copying it. In **文件与保存**, type an absolute `.txt` path or browse for a file or an existing folder. Confirm with **确定** to validate and switch to the new copy. A folder keeps the current filename. Use **列表** on the title bar to toggle the file list. LineSum remembers the last active file. Back up your `.txt` files when upgrading; settings, file list, caret positions, locks and history are stored separately in the local user profile.
 
 Press `Ctrl+Shift+F` to toggle the sidebar. Create a file, add multiple `.txt` files or add a folder’s top-level text files. Click to select; double-click to open and edit **that file**. Right-click or use **…** to rename it, copy its path, or archive and restore it. Archiving only changes its list category. Removing an entry keeps the file on disk; moving it to the Windows Recycle Bin is a separate action for local fixed drives.
 

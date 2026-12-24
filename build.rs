@@ -15,7 +15,7 @@ fn main() {
         let rc = out.join(format!("{BRAND}.rc"));
         let path = out.to_string_lossy().replace('\\', "/");
         let version = env!("CARGO_PKG_VERSION");
-        let parts = version.replace('.', ",");
+        let parts = version.split(['-', '+']).next().unwrap().replace('.', ",");
         std::fs::write(
             &rc,
             format!(

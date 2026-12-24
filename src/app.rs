@@ -50,6 +50,7 @@ pub(crate) struct Settings {
     history_open: bool,
     pin: bool,
     close_minimizes: bool,
+    update_on_start: bool,
     opacity: u8,
     pub(crate) appearance: Appearance,
     hover: HoverSettings,
@@ -71,6 +72,7 @@ impl Default for Settings {
             history_open: false,
             pin: false,
             close_minimizes: false,
+            update_on_start: false,
             opacity: 100,
             appearance: Appearance::default(),
             hover: HoverSettings::default(),
@@ -130,6 +132,7 @@ pub struct NotebookApp {
     settings_viewport: Option<egui::ViewportBuilder>,
     quit_requested: bool,
     startup: crate::startup::Startup,
+    updater: crate::update::Updater,
     show_units: bool,
     conversion: (Unit, Unit),
     show_functions: bool,
@@ -186,6 +189,7 @@ impl NotebookApp {
             settings_viewport: None,
             quit_requested: false,
             startup: Default::default(),
+            updater: Default::default(),
             show_units: false,
             conversion: (Unit::Yuan, Unit::WanYuan),
             show_functions: false,
@@ -221,7 +225,11 @@ impl NotebookApp {
         configure_fonts_and_style(&cc.egui_ctx, &settings.appearance.fonts);
         settings.precision = settings.precision.min(8);
         settings.opacity = settings.opacity.clamp(45, 100);
-        Self::load_files(cc.storage, settings)
+        let mut app = Self::load_files(cc.storage, settings);
+        if app.settings.update_on_start {
+            app.updater.schedule(&cc.egui_ctx);
+        }
+        app
     }
 
     fn set_status(&mut self, message: impl Into<String>) {
@@ -389,6 +397,7 @@ impl eframe::App for NotebookApp {
                 return;
             }
         }
+        self.updater.poll(ctx, self.settings.update_on_start);
         let theme = self.settings.appearance.theme();
         if self.theme != Some(theme) {
             theme.apply(ctx);
@@ -504,6 +513,9 @@ impl eframe::App for NotebookApp {
         self.group_window(ctx);
         self.search_window(ctx);
         self.file_dialogs(ctx);
+        if !self.show_settings && self.updater.notification(ctx) {
+            self.open_update_settings(ctx);
+        }
         self.formulas.finish_frame(ctx);
         if self.pending.is_some() || self.focus_editor {
             ctx.request_repaint();

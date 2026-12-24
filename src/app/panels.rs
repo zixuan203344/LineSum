@@ -41,14 +41,12 @@ enum GeneralPage {
     #[default]
     Startup,
     Files,
-    Closing,
     Shortcuts,
 }
 
-const GENERAL_PAGES: [(GeneralPage, &str); 4] = [
+const GENERAL_PAGES: [(GeneralPage, &str); 3] = [
     (GeneralPage::Startup, "启动与窗口"),
     (GeneralPage::Files, "文件与保存"),
-    (GeneralPage::Closing, "关闭与最小化"),
     (GeneralPage::Shortcuts, "快捷键"),
 ];
 
@@ -62,54 +60,43 @@ const SETTINGS_INSETS: f32 = 2. * SETTINGS_MARGIN as f32;
 // The all-pages layout test exercises every tab at this size. Fonts with
 // separate Latin and Chinese selectors is the tallest normal layout. Reserve
 // both selectors even in unified mode so toggling it needs no window resize.
-// A long, wrapped document path can make Files taller. Measure only text here:
-// a hidden pass over live controls would also consume input and query Windows.
-fn settings_height(ctx: &egui::Context, width: f32, path: &std::path::Path) -> f32 {
+// Paths scroll inside a single-line field. Measure only text here: a hidden
+// pass over live controls would also consume input and query Windows.
+fn settings_height(ctx: &egui::Context) -> f32 {
     let style = ctx.style();
     let body = egui::TextStyle::Body.resolve(&style);
     let padding = 2. * style.spacing.button_padding.y;
-    let group_width = width - SETTINGS_INSETS - 22.;
     ctx.fonts(|fonts| {
         let text_height = |text: &str, font: FontId| {
             fonts
-                .layout(text.to_owned(), font, Color32::WHITE, group_width)
+                .layout_no_wrap(text.to_owned(), font, Color32::WHITE)
                 .size()
                 .y
         };
-        let label = text_height("界面字体", body.clone());
+        let label = text_height("界面字体", body);
         let title = text_height("字号与行距", FontId::proportional(13.));
         let button = (label + padding).max(22.);
         let navigation = button.max(28.) + (title + padding).max(24.) + 18.;
         // Group frame + title, gaps between groups, then title/row gaps.
-        let groups = |count: f32, rows: f32| count * (18. + title) + (count - 1.) * 9. + rows * 5.;
-        let font_page = groups(4., 9.)
+        let groups = 4. * (18. + title) + 3. * 9. + 9. * 5.;
+        let font_page = groups
             + 3. * button.max(24.)
             + 3. * button.max(26.)
             + 30. // expression preview
             + label
             + label.max(22.);
-        let file_page = groups(2., 7.)
-            + 2. * button
-            + label.max(22.)
-            + 3. * label
-            + text_height(
-                &path.file_name().unwrap_or_default().to_string_lossy(),
-                body.clone(),
-            )
-            + text_height(&path.to_string_lossy(), body);
         // Small allowance for rounding rows independently at fractional DPI.
-        (SETTINGS_INSETS + navigation + font_page.max(file_page) + 8.).ceil()
+        (SETTINGS_INSETS + navigation + font_page + 8.).ceil()
     })
 }
 
-fn settings_builder(ctx: &egui::Context, path: &std::path::Path) -> egui::ViewportBuilder {
+fn settings_builder(ctx: &egui::Context) -> egui::ViewportBuilder {
     let (parent, monitor) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
     let available = monitor.map_or(egui::Vec2::INFINITY, |m| {
         (m - egui::vec2(64., 106.)).max(egui::vec2(320., 190.))
     });
     let minimum = egui::vec2(540., 420.).min(available);
-    let width = 660_f32.min(available.x);
-    let size = egui::vec2(width, settings_height(ctx, width, path))
+    let size = egui::vec2(660., settings_height(ctx))
         .min(available)
         .max(minimum);
     let mut builder = egui::ViewportBuilder::default()
@@ -525,6 +512,15 @@ impl NotebookApp {
         self.open_settings(ctx);
     }
 
+    pub(super) fn open_update_settings(&mut self, ctx: &egui::Context) {
+        ctx.data_mut(|d| d.insert_temp(SettingsTab::id(), SettingsTab::About));
+        self.open_settings(ctx);
+    }
+
+    pub(crate) fn files_shown(&self) -> bool {
+        self.files.is_shown()
+    }
+
     pub(crate) fn open_settings(&mut self, ctx: &egui::Context) {
         if self.show_settings && !ctx.embed_viewports() {
             let id = settings_viewport_id();
@@ -557,7 +553,7 @@ impl NotebookApp {
         // even when the main window is moved, docked, or maximized.
         let builder = self
             .settings_viewport
-            .get_or_insert_with(|| settings_builder(ctx, &self.document_path))
+            .get_or_insert_with(|| settings_builder(ctx))
             .clone()
             .with_window_level(if self.settings.pin {
                 egui::WindowLevel::AlwaysOnTop
@@ -714,7 +710,7 @@ impl NotebookApp {
                 }
                 SettingsTab::General => self.general_settings(ui, general),
                 SettingsTab::Help => input_help(ui, help),
-                SettingsTab::About => about(ui),
+                SettingsTab::About => about(ui, &mut self.updater),
             }
         })
     }
@@ -725,31 +721,41 @@ impl NotebookApp {
         match general {
             GeneralPage::Files => self.files.settings_ui(ui, &self.document_path),
             GeneralPage::Startup => {
-                settings_group(ui, "启动", |ui| self.startup.settings_ui(ui));
+                settings_group(ui, "启动", |ui| {
+                    ui.columns(2, |col| {
+                        self.startup.settings_ui(&mut col[0]);
+                        col[1]
+                            .checkbox(&mut s.update_on_start, "启动时自动检查更新")
+                            .on_hover_text("启动时在后台检查新版本。也可在「关于」中手动检查。");
+                    });
+                });
                 settings_group(ui, "窗口行为", |ui| {
-                    ui.checkbox(&mut s.pin, "窗口置顶");
-                    ui.add_enabled(
-                        cfg!(windows),
-                        egui::Checkbox::new(&mut s.desktop.edge, "贴边且失去焦点时收起"),
-                    );
-                    ui.weak("收起后，将鼠标移入屏幕边条即可恢复窗口。");
+                    ui.columns(2, |col| {
+                        col[0].checkbox(&mut s.pin, "窗口置顶");
+                        col[1].add_enabled(
+                            cfg!(windows),
+                            egui::Checkbox::new(&mut s.desktop.edge, "贴边且失去焦点时收起"),
+                        );
+                    });
+                    ui.weak("贴边收起后，将鼠标移入屏幕边条即可恢复窗口。");
                 });
-            }
-            GeneralPage::Closing => {
-                settings_group(ui, "关闭主窗口时", |ui| {
-                    ui.radio_value(&mut s.close_minimizes, false, "退出程序");
-                    ui.radio_value(&mut s.close_minimizes, true, "最小化，不退出程序");
-                    ui.weak("仅作用于主窗口的关闭按钮和 Alt+F4。关闭设置窗口只会返回主窗口。");
-                });
-                settings_group(ui, "最小化时", |ui| {
-                    ui.add_enabled(
-                        cfg!(windows),
-                        egui::Checkbox::new(&mut s.desktop.tray, "最小化到系统托盘"),
-                    );
-                    ui.weak(if s.desktop.tray {
-                        "单击托盘图标恢复窗口。"
-                    } else {
-                        "保留在任务栏，单击图标恢复窗口。"
+                settings_group(ui, "关闭与最小化", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label("关闭主窗口时");
+                        ui.radio_value(&mut s.close_minimizes, false, "退出程序");
+                        ui.radio_value(&mut s.close_minimizes, true, "最小化，不退出程序");
+                    });
+                    ui.weak("适用于主窗口的关闭按钮和 Alt+F4。关闭设置窗口只会返回主窗口。");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add_enabled(
+                            cfg!(windows),
+                            egui::Checkbox::new(&mut s.desktop.tray, "最小化到系统托盘"),
+                        );
+                        ui.weak(if s.desktop.tray {
+                            "单击托盘图标恢复窗口。"
+                        } else {
+                            "保留在任务栏，单击图标恢复窗口。"
+                        });
                     });
                 });
                 settings_group(ui, "退出程序", |ui| {
@@ -911,16 +917,14 @@ impl NotebookApp {
     }
 }
 
-fn about(ui: &mut egui::Ui) {
+fn about(ui: &mut egui::Ui, updater: &mut crate::update::Updater) {
     let accent = ui.visuals().hyperlink_color;
     let texture = crate::chrome::brand(ui.ctx());
-    ui.add_space(8.);
     ui.vertical_centered(|ui| {
-        ui.image((texture.id(), egui::vec2(72., 72.)));
+        ui.image((texture.id(), egui::vec2(64., 64.)));
         ui.label(RichText::new(crate::DISPLAY_NAME).size(25.).strong());
         ui.weak("即时计算器");
     });
-    ui.add_space(6.);
     settings_group(ui, "项目信息", |ui| {
         egui::Grid::new("about-information")
             .spacing(egui::vec2(28., 10.))
@@ -945,7 +949,7 @@ fn about(ui: &mut egui::Ui) {
                 ui.end_row();
             });
     });
-    ui.add_space(12.);
+    settings_group(ui, "版本更新", |ui| updater.about_ui(ui));
     ui.vertical_centered(|ui| {
         ui.hyperlink_to(
             "基于 mangefox/Facit 项目深度重构",
@@ -1145,7 +1149,86 @@ mod tests {
     }
 
     #[test]
-    fn settings_allow_for_wrapped_paths_and_respect_small_secondary_monitors() {
+    fn list_button_toggles_the_sidebar_and_fits_left_of_import_at_minimum_width() {
+        let ctx = egui::Context::default();
+        configure_style(&ctx);
+        let mut app = NotebookApp::default();
+        let render = |app: &mut NotebookApp, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(580., 400.),
+                )),
+                events,
+                ..Default::default()
+            };
+            ctx.run(input, |ctx| {
+                let appearance = &app.settings.appearance;
+                crate::shadow::begin_window(ctx, &appearance.shadow, appearance.theme());
+                let (_, action) = show_title_bar(ctx, app);
+                assert!(action.is_none());
+            })
+        };
+        let _ = render(&mut app, vec![]);
+        let frame = render(&mut app, vec![]);
+        let text_rect = |label: &str| {
+            frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(egui::Rect::from_min_size(t.pos, t.galley.size()))
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing title control: {label}"))
+        };
+        let mut right = 0.;
+        for label in [env!("APP_ZH"), "−", "+", "列表", "导入", "导出", "设置"] {
+            let rect = text_rect(label);
+            assert!(
+                rect.left() > right && rect.right() < 580. - 10. - 3. * 46.,
+                "{label}: {rect:?}"
+            );
+            right = rect.right();
+        }
+        let pos = text_rect("列表").center();
+        let initial = app.files_shown();
+        for shown in [!initial, initial] {
+            for pressed in [true, false] {
+                let _ = render(
+                    &mut app,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            assert_eq!(app.files_shown(), shown);
+            assert!(app.pending.is_none());
+        }
+    }
+
+    #[test]
+    fn update_notification_opens_about_even_when_settings_are_already_visible() {
+        let ctx = egui::Context::default();
+        let mut app = NotebookApp::default();
+        app.open_hover_settings(&ctx);
+        app.open_update_settings(&ctx);
+        assert!(app.show_settings);
+        assert!(matches!(
+            ctx.data(|d| d.get_temp(SettingsTab::id())),
+            Some(SettingsTab::About)
+        ));
+    }
+
+    #[test]
+    fn settings_respect_small_secondary_monitors() {
         let ctx = egui::Context::default();
         configure_style(&ctx);
         let mut input = egui::RawInput::default();
@@ -1155,13 +1238,8 @@ mod tests {
             egui::pos2(-650., 20.),
             egui::vec2(580., 400.),
         ));
-        let long_path = PathBuf::from("月度明细/".repeat(200)).join("账单.txt");
         let _ = ctx.run(input, |ctx| {
-            assert!(
-                settings_height(ctx, 660., &long_path)
-                    > settings_height(ctx, 660., std::path::Path::new("账单.txt"))
-            );
-            let builder = settings_builder(ctx, &long_path);
+            let builder = settings_builder(ctx);
             let size = builder.inner_size.unwrap();
             assert!(size.y <= 480. - 106.);
             assert!(builder.min_inner_size.unwrap().y <= size.y);
@@ -1176,7 +1254,12 @@ mod tests {
             native_renderer(&ctx);
         }
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
-        let mut app = NotebookApp::default();
+        let mut app = NotebookApp {
+            // Even a long file name and path stay in single-line controls.
+            document_path: PathBuf::from("月度明细/".repeat(200))
+                .join(format!("{}.txt", "账单".repeat(50))),
+            ..Default::default()
+        };
         app.open_hover_settings(&ctx);
         assert!(app.show_settings);
         assert!(matches!(

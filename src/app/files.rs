@@ -35,6 +35,28 @@ pub(super) struct Library {
     dialog: Option<Dialog>,
     #[serde(skip)]
     stamp: Option<(u64, SystemTime)>,
+    #[serde(skip)]
+    location: LocationDraft,
+}
+
+/// Kept across repaints and tab changes, but never saved as the active path.
+#[derive(Default)]
+struct LocationDraft {
+    source: PathBuf,
+    text: String,
+    feedback: Option<Result<(), String>>,
+}
+
+impl LocationDraft {
+    fn reset(&mut self, path: &Path) {
+        self.source = path.to_owned();
+        self.fill(path);
+    }
+
+    fn fill(&mut self, path: &Path) {
+        self.text = path.display().to_string();
+        self.feedback = None;
+    }
 }
 
 enum Action {
@@ -42,6 +64,8 @@ enum Action {
     Add,
     AddFolder,
     SaveAs,
+    BrowseLocation(egui::ViewportId, bool),
+    ApplyLocation(egui::ViewportId),
     Hide,
     Open(PathBuf),
     Rename(PathBuf),
@@ -116,6 +140,10 @@ fn unused(folder: &Path) -> Result<PathBuf, String> {
 }
 
 impl Library {
+    pub(super) fn is_shown(&self) -> bool {
+        self.shown
+    }
+
     fn entry(&mut self, path: &Path) -> &mut Entry {
         let index = self
             .entries
@@ -164,18 +192,58 @@ impl Library {
     }
 
     pub(super) fn settings_ui(&mut self, ui: &mut egui::Ui, path: &Path) {
+        if self.location.source != path {
+            self.location.reset(path);
+        }
         settings_group(ui, "自动保存位置", |ui| {
-            ui.label(egui::RichText::new(name(path)).strong());
-            ui.add(egui::Label::new(path.display().to_string()).wrap());
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("更改保存位置…").clicked() {
-                    self.pending = Some(Action::SaveAs);
-                }
-                if ui.button("复制路径").clicked() {
-                    ui.ctx().copy_text(path.display().to_string());
-                }
+            let viewport = ui.ctx().viewport_id();
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("复制当前路径").clicked() {
+                        ui.ctx().copy_text(path.display().to_string());
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        let title = format!("当前文件：{}", name(path));
+                        ui.add(egui::Label::new(egui::RichText::new(title).strong()).truncate())
+                            .on_hover_text(path.display().to_string());
+                    });
+                });
             });
-            ui.weak("更改位置会另存一份 .txt 并切换到新文件，原文件保留。下次启动继续上次的文件。");
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("确定").clicked() {
+                        self.pending = Some(Action::ApplyLocation(viewport));
+                    }
+                    ui.menu_button("浏览…", |ui| {
+                        for (label, folder) in [("选择文件夹…", true), ("选择 .txt 文件…", false)]
+                        {
+                            if ui.button(label).clicked() {
+                                self.pending = Some(Action::BrowseLocation(viewport, folder));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    let edit = egui::TextEdit::singleline(&mut self.location.text)
+                        .id_salt(("save-location", path))
+                        .hint_text("输入 .txt 文件或已有文件夹的绝对路径")
+                        .desired_width(f32::INFINITY);
+                    if ui.add(edit).changed() {
+                        self.location.feedback = None;
+                    }
+                });
+            });
+            ui.weak(
+                "输入完整的 .txt 路径，或选择文件夹沿用当前文件名。确定后另存并切换，保留原文件。",
+            );
+            match &self.location.feedback {
+                Some(Err(error)) => {
+                    ui.colored_label(ui.visuals().error_fg_color, error.as_str());
+                }
+                Some(Ok(())) => {
+                    ui.label("已确认自动保存位置。");
+                }
+                None => {}
+            }
         });
         settings_group(ui, "文件管理", |ui| {
             if ui.checkbox(&mut self.shown, "显示文件列表").changed() {
@@ -285,6 +353,7 @@ impl NotebookApp {
     }
 
     fn restore_entry(&mut self) {
+        self.files.location.reset(&self.document_path);
         self.files.stamp = stamp(&self.document_path);
         let entry = self.files.entry(&self.document_path);
         for (n, line) in &entry.locks {
@@ -381,6 +450,33 @@ impl NotebookApp {
         Ok(())
     }
 
+    fn request_save_as(
+        &mut self,
+        ctx: &egui::Context,
+        path: PathBuf,
+        exists: bool,
+    ) -> Result<(), String> {
+        if !exists && same_path(&path, &self.document_path) && !self.files.fresh {
+            return Err("当前文件已被移走，请另选保存位置。".into());
+        }
+        if exists && !same_path(&path, &self.document_path) {
+            self.files.dialog = Some(Dialog::Overwrite(path));
+            Ok(())
+        } else {
+            self.save_as(ctx, path, false)
+        }
+    }
+
+    fn apply_location(&mut self, ctx: &egui::Context) -> Result<(), String> {
+        if self.files.location.source != self.document_path {
+            self.files.location.reset(&self.document_path);
+            return Err("当前文件已切换，请重新确认保存路径。".into());
+        }
+        let (path, exists) =
+            disk::save_target(&self.files.location.text, name(&self.document_path))?;
+        self.request_save_as(ctx, path, exists)
+    }
+
     fn save_as(
         &mut self,
         ctx: &egui::Context,
@@ -398,6 +494,7 @@ impl NotebookApp {
                 self.dirty = Some(Instant::now());
             }
             self.save_before_switch()?;
+            self.files.location.reset(&self.document_path);
             self.set_status("当前文件已保存");
             return Ok(());
         }
@@ -408,6 +505,7 @@ impl NotebookApp {
         }
         self.remember();
         self.document_path = path;
+        self.files.location.reset(&self.document_path);
         self.files.stamp = stamp(&self.document_path);
         self.files.fresh = false;
         self.files.archived = false;
@@ -437,6 +535,7 @@ impl NotebookApp {
         self.files.entry(path).path = target.clone();
         if active {
             self.document_path = target;
+            self.files.location.reset(&self.document_path);
             self.files.stamp = stamp(&self.document_path);
         }
         self.set_status("文件已重命名");
@@ -487,6 +586,25 @@ impl NotebookApp {
         match action {
             Action::Hide => self.files.shown = false,
             Action::Open(path) => self.activate(ctx, path)?,
+            Action::BrowseLocation(viewport, folder) => {
+                let selected = if folder {
+                    dialog().set_title("选择自动保存文件夹").pick_folder()
+                } else {
+                    dialog().set_title("选择自动保存文件").pick_file()
+                };
+                if let Some(path) = selected {
+                    self.files.location.fill(&path);
+                }
+                ctx.request_repaint_of(viewport);
+            }
+            Action::ApplyLocation(viewport) => {
+                let result = self.apply_location(ctx);
+                if self.files.dialog.is_none() {
+                    // Keep invalid drafts editable in the settings window.
+                    self.files.location.feedback = Some(result);
+                }
+                ctx.request_repaint_of(viewport);
+            }
             Action::CopyPath(path) => {
                 ctx.copy_text(path.display().to_string());
                 self.set_status("已复制文件路径");
@@ -542,12 +660,9 @@ impl NotebookApp {
                         self.files.entry(&path).archived = false;
                         self.load_sheet(ctx, path, String::new(), false);
                         self.files.shown = true;
-                    } else if !same_path(&path, &self.document_path)
-                        && path.try_exists().map_err(|e| e.to_string())?
-                    {
-                        self.files.dialog = Some(Dialog::Overwrite(path));
                     } else {
-                        self.save_as(ctx, path, false)?;
+                        let exists = path.try_exists().map_err(|_| "无法访问目标路径。")?;
+                        self.request_save_as(ctx, path, exists)?;
                     }
                 }
             }
@@ -746,6 +861,89 @@ mod tests {
             self.0.insert(key.into(), value);
         }
         fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn location_edits_wait_for_confirmation_and_keep_the_original() {
+        let ctx = egui::Context::default();
+        let dir = std::env::temp_dir().join(format!(
+            "linesum-test-location-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let source = dir.join("本月.txt");
+        let other = dir.join("已存在.TXT");
+        let destination = dir.join("备份 记录");
+        fs::create_dir(&destination).unwrap();
+        disk::create(&source, "1+2").unwrap();
+        disk::create(&other, "原内容").unwrap();
+        let mut app = NotebookApp::default();
+        app.load_sheet(&ctx, source.clone(), disk::read(&source).unwrap(), false);
+        let apply = |app: &mut NotebookApp| {
+            app.perform(&ctx, Action::ApplyLocation(egui::ViewportId::ROOT))
+                .unwrap();
+        };
+        for bad in [
+            "   ".to_owned(),
+            "相对路径.txt".to_owned(),
+            dir.join("错误.md").display().to_string(),
+            dir.join("缺少目录/新文件.txt").display().to_string(),
+            dir.join("CON.txt").display().to_string(),
+            source.join("不能作为目录.txt").display().to_string(),
+        ] {
+            app.files.location.text = bad.clone();
+            apply(&mut app);
+            assert!(matches!(app.files.location.feedback, Some(Err(_))), "{bad}");
+            assert_eq!(app.files.location.text, bad);
+            assert!(app.files.dialog.is_none());
+            assert_eq!(app.document_path, source);
+        }
+        app.files.location.fill(&other);
+        let _ = ctx.run(Default::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                app.files.settings_ui(ui, &app.document_path);
+            });
+        });
+        assert_eq!(app.files.location.text, other.to_str().unwrap());
+        assert_eq!(app.document_path, source);
+        assert!(app.files.dialog.is_none());
+        apply(&mut app);
+        // Dismiss the existing-file prompt; the draft alone never authorizes a write.
+        assert!(matches!(app.files.dialog.take(), Some(Dialog::Overwrite(p)) if p == other));
+        assert_eq!(disk::read(&other).unwrap(), "原内容");
+        assert_eq!(app.document_path, source);
+
+        let copy = destination.join(name(&source));
+        app.files.location.text = format!(" \"{}\" ", destination.display());
+        assert!(!copy.exists());
+        apply(&mut app);
+        assert_eq!(app.document_path, copy);
+        assert_eq!(app.files.location.text, copy.to_str().unwrap());
+        assert_eq!(disk::read(&source).unwrap(), "1+2");
+        assert_eq!(disk::read(&copy).unwrap(), "1+2");
+        app.files.location.text = "未确认草稿".into();
+        app.activate(&ctx, source.clone()).unwrap();
+        assert_eq!(app.files.location.text, source.to_str().unwrap());
+        assert!(app.files.location.feedback.is_none());
+
+        // An unoccupied file selected in the text field must not be overwritten
+        // if another application creates it after validation.
+        let new = dir.join("新 笔记.txt");
+        let (target, exists) = disk::save_target(new.to_str().unwrap(), name(&source)).unwrap();
+        assert!(!exists);
+        disk::create(&new, "先到").unwrap();
+        assert!(app.request_save_as(&ctx, target, exists).is_err());
+        assert_eq!(disk::read(&new).unwrap(), "先到");
+        assert_eq!(app.document_path, source);
+        for file in [new, copy, source, other] {
+            fs::remove_file(file).unwrap();
+        }
+        fs::remove_dir(destination).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]

@@ -68,6 +68,74 @@ fn check_path(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolve a settings draft only after confirmation. Never probe by creating a
+/// file: a destination that appears after this check still goes through create().
+pub(super) fn save_target(input: &str, current_name: &str) -> Result<(PathBuf, bool), String> {
+    let text = input.trim();
+    // Explorer's “Copy as path” surrounds paths (including spaces) with quotes.
+    let text = text
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(text);
+    if text.trim().is_empty() {
+        return Err("请输入自动保存路径。".into());
+    }
+    let mut path = PathBuf::from(text);
+    if !path.is_absolute() {
+        return Err("请输入完整的绝对路径，或点击“浏览…”选择位置。".into());
+    }
+    #[cfg(windows)]
+    if let Some(std::path::Component::Prefix(prefix)) = path.components().next()
+        && matches!(
+            prefix.kind(),
+            std::path::Prefix::DeviceNS(_) | std::path::Prefix::Verbatim(_)
+        )
+    {
+        return Err("不支持设备路径，请选择普通文件夹。".into());
+    }
+    if path.components().any(|c| match c {
+        std::path::Component::Normal(part) => !part.to_str().is_some_and(valid_leaf),
+        _ => false,
+    }) {
+        return Err("路径包含无效字符、保留名称或过长的文件名。".into());
+    }
+    let inspect = |p: &Path| match fs::symlink_metadata(p) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotADirectory => Err("父路径不是文件夹。"),
+        Err(_) => Err("无法访问该路径，请检查目录和权限。"),
+    };
+    let mut target = inspect(&path)?;
+    if target.as_ref().is_some_and(fs::Metadata::is_dir) {
+        if !valid_leaf(current_name) {
+            return Err("当前文件名不可用，请指定完整的 .txt 文件路径。".into());
+        }
+        path.push(current_name);
+        target = inspect(&path)?;
+    }
+    if !is_txt(&path) {
+        return Err("请输入以 .txt 结尾的文件路径，或选择已存在的文件夹。".into());
+    }
+    if let Some(m) = target {
+        if !m.is_file() {
+            return Err("目标不是普通文件，请避开同名文件夹或链接。".into());
+        }
+        if m.permissions().readonly() {
+            return Err("目标文件为只读，请另选保存位置。".into());
+        }
+        return Ok((path, true));
+    }
+    let parent = path.parent().ok_or("缺少保存文件夹。")?;
+    match fs::metadata(parent) {
+        Ok(m) if m.is_dir() => Ok((path, false)),
+        Ok(_) => Err("父路径不是文件夹。".into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            Err("保存文件夹不存在，请先创建或重新选择。".into())
+        }
+        Err(_) => Err("无法访问保存文件夹，请检查路径和权限。".into()),
+    }
+}
+
 fn existing(path: &Path) -> Result<fs::Metadata, String> {
     check_path(path)?;
     let metadata = fs::symlink_metadata(path).map_err(explain)?;

@@ -3,7 +3,7 @@
 use super::{Role, catalogue};
 use crate::font_list::{Face, search_key};
 use eframe::egui::{
-    self, AboveOrBelow, Button, Event, ImeEvent, Key, Modifiers, TextEdit, Ui,
+    self, Button, Event, ImeEvent, Key, Modifiers, TextEdit, Ui,
     text::{CCursor, CCursorRange},
 };
 
@@ -90,9 +90,65 @@ impl Edit {
         };
         self.offset = top.clamp(0., (self.hits.len() as f32 * ROW - height).max(0.));
     }
+
+    fn show_rows(
+        &mut self,
+        ui: &mut Ui,
+        popup: egui::Id,
+        height: f32,
+        loading: bool,
+        follow_cursor: bool,
+    ) -> bool {
+        ui.spacing_mut().item_spacing.y = 0.;
+        ui.spacing_mut().interact_size.y = ROW;
+        ui.spacing_mut().button_padding.y = 1.;
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+        if self.hits.is_empty() {
+            let status = if loading {
+                "正在读取系统字体…"
+            } else {
+                "未找到匹配字体"
+            };
+            ui.add_sized(
+                [ui.available_width(), ROW],
+                egui::Label::new(egui::RichText::new(status).weak()),
+            );
+            return false;
+        }
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt(popup)
+            .min_scrolled_height(height)
+            .max_height(height);
+        if follow_cursor {
+            scroll = scroll.vertical_scroll_offset(self.offset);
+        }
+        let list = scroll.show_rows(ui, ROW, self.hits.len(), |ui, range| {
+            let mut clicked = false;
+            for i in range {
+                let face = self.hits[i].1;
+                if ui.selectable_label(i == self.cursor, &face.name).clicked() {
+                    self.cursor = i;
+                    clicked = true;
+                }
+            }
+            clicked
+        });
+        self.offset = list.state.offset.y;
+        list.inner
+    }
 }
 
 pub(super) fn picker(ui: &mut Ui, role: Role, selected: &mut Option<Face>, mono: bool) {
+    picker_with_catalogue(ui, role, selected, mono, catalogue);
+}
+
+fn picker_with_catalogue(
+    ui: &mut Ui,
+    role: Role,
+    selected: &mut Option<Face>,
+    mono: bool,
+    catalogue: impl FnOnce(&egui::Context) -> Option<&'static [Face]>,
+) {
     let (label, hint) = match role {
         Role::Numbers => ("数值字体", "默认 · Hack"),
         Role::Chinese => ("中文字体", "系统默认中文字体"),
@@ -214,60 +270,44 @@ pub(super) fn picker(ui: &mut Ui, role: Role, selected: &mut Option<Face>, mono:
     let mut accept = key == Some(Key::Enter);
     let mut blur = was_open && arrow.clicked();
     if !edit.waiting && !accept && !blur {
-        let mut anchor = input.union(arrow);
-        anchor.rect = anchor.rect.union(input.interact_rect);
-        let screen = ui.ctx().screen_rect();
-        let above = anchor.rect.top() - screen.top();
-        let below = screen.bottom() - anchor.rect.bottom();
-        let side = if below >= above {
-            AboveOrBelow::Below
-        } else {
-            AboveOrBelow::Above
-        };
-        let height = (above.max(below) - 22.).clamp(ROW, 440.);
+        let anchor = input.union(arrow);
+        let frame = egui::Frame::popup(ui.style());
+        let field_rect = anchor.rect.union(input.interact_rect);
+        let (rect, height) = list_rect(ui, field_rect, frame, edit.hits.len());
         if refreshed || stepping {
             edit.scroll_to_cursor(height, refreshed);
         }
-        let _ = egui::popup::popup_above_or_below_widget(
-            ui,
-            popup,
-            &anchor,
-            side,
-            egui::popup::PopupCloseBehavior::CloseOnClickOutside,
-            |ui| {
-                if fonts.is_none() {
-                    ui.weak("正在读取系统字体…");
-                } else if edit.hits.is_empty() {
-                    ui.weak("未找到匹配字体");
-                } else {
-                    ui.spacing_mut().item_spacing.y = 0.;
-                    ui.spacing_mut().interact_size.y = ROW;
-                    ui.spacing_mut().button_padding.y = 1.;
-                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
-                    let mut scroll = egui::ScrollArea::vertical()
-                        .id_salt(popup)
-                        .min_scrolled_height(ROW)
-                        .max_height(height);
-                    if refreshed || stepping {
-                        scroll = scroll.vertical_scroll_offset(edit.offset);
-                    }
-                    let list = scroll.show_rows(ui, ROW, edit.hits.len(), |ui, range| {
-                        for i in range {
-                            let face = edit.hits[i].1;
-                            if ui.selectable_label(i == edit.cursor, &face.name).clicked() {
-                                edit.cursor = i;
-                                accept = true;
-                            }
-                        }
+        // egui 0.31 uses the previous Area size as this frame's available
+        // space. A one-line loading message or filtered match would otherwise
+        // permanently cap the ScrollArea, even with a much larger max_height.
+        // Place the top edge explicitly so an upward-opening list can expand
+        // on the same frame without painting across the text field.
+        let options = egui::Area::new(popup)
+            .kind(egui::UiKind::Popup)
+            .order(egui::Order::Foreground)
+            .fixed_pos(rect.min)
+            .constrain(false)
+            .default_size(rect.size())
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(rect.size());
+                ui.set_max_size(rect.size());
+                frame.show(ui, |ui| {
+                    ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
+                        accept = edit.show_rows(
+                            ui,
+                            popup,
+                            height,
+                            fonts.is_none(),
+                            refreshed || stepping,
+                        );
                     });
-                    edit.offset = list.state.offset.y;
-                }
-            },
-        );
+                });
+            });
         // Don't close on pointer down: rows and the scrollbar receive the
         // release in a later frame, after the text edit has already lost focus.
         let lost = input.lost_focus();
-        blur = !ui.memory(|m| m.is_popup_open(popup))
+        blur = (anchor.clicked_elsewhere() && options.response.clicked_elsewhere())
+            || !ui.memory(|m| m.is_popup_open(popup))
             || ui.input(|i| !i.focused || (lost && !i.pointer.any_down()));
     }
     if edit.waiting || accept || blur {
@@ -290,10 +330,212 @@ pub(super) fn picker(ui: &mut Ui, role: Role, selected: &mut Option<Face>, mono:
     ui.data_mut(|d| d.insert_temp(id, edit));
 }
 
+fn list_rect(
+    ui: &Ui,
+    mut field: egui::Rect,
+    frame: egui::Frame,
+    count: usize,
+) -> (egui::Rect, f32) {
+    // The viewport, not the containing settings group or scroll area, is
+    // available to this foreground layer. Fit whole rows on the larger side.
+    if let Some(transform) = ui.ctx().layer_transform_to_global(ui.layer_id()) {
+        field = transform * field;
+    }
+    let screen = ui.ctx().screen_rect();
+    let above = field.top() - screen.top();
+    let below = screen.bottom() - field.bottom();
+    let margin = frame.total_margin().sum().y;
+    let capacity = ((above.max(below) - margin - 6.) / ROW)
+        .floor()
+        .clamp(1., 16.) as usize;
+    let height = count.clamp(1, capacity) as f32 * ROW;
+    let size = egui::vec2(field.width().min(screen.width()), height + margin);
+    let x = field.left().min(screen.right() - size.x).max(screen.left());
+    let y = if below >= above {
+        field.bottom() + 2.
+    } else {
+        field.top() - 2. - size.y
+    };
+    (egui::Rect::from_min_size(egui::pos2(x, y), size), height)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use egui::{Pos2, Rect, Vec2, vec2};
     use std::sync::OnceLock;
+
+    fn many_faces() -> &'static [Face] {
+        static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+        FACES.get_or_init(|| {
+            (0..48)
+                .map(|i| Face::test_face(&format!("Sample {i:02}"), "Example"))
+                .collect()
+        })
+    }
+
+    struct PickerUi {
+        ctx: egui::Context,
+        role: Role,
+        screen: Rect,
+        top: f32,
+        field: Rect,
+        popup: egui::Id,
+        ready: bool,
+        selected: Option<Face>,
+    }
+
+    impl PickerUi {
+        fn new(role: Role, size: Vec2, top: f32) -> Self {
+            Self {
+                ctx: egui::Context::default(),
+                role,
+                screen: Rect::from_min_size(Pos2::ZERO, size),
+                top,
+                field: Rect::NOTHING,
+                popup: egui::Id::NULL,
+                ready: false,
+                selected: None,
+            }
+        }
+
+        // Simulate the settings viewport: the field is inside a scrolling
+        // settings group. Count painted, unclipped glyphs, not virtual rows.
+        fn frame(&mut self, events: Vec<Event>) -> Vec<(String, Pos2)> {
+            let raw = egui::RawInput {
+                screen_rect: Some(self.screen),
+                events,
+                ..Default::default()
+            };
+            let output = self.ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.add_space(self.top);
+                        ui.group(|ui| {
+                            let id = ui.make_persistent_id(("font-picker", self.role));
+                            self.popup = id.with("options");
+                            picker_with_catalogue(ui, self.role, &mut self.selected, false, |_| {
+                                self.ready.then(many_faces)
+                            });
+                            self.field = ctx.read_response(id).unwrap().rect;
+                        });
+                        ui.add_space(400.);
+                    });
+                });
+            });
+            if !self.ctx.memory(|m| m.is_popup_open(self.popup)) {
+                return Vec::new();
+            }
+            let options = self.ctx.memory(|m| m.area_rect(self.popup)).unwrap();
+            assert!(self.screen.contains_rect(options));
+            if self.field.center().y > self.screen.center().y {
+                assert!(options.bottom() <= self.field.top());
+            } else {
+                assert!(options.top() >= self.field.bottom());
+            }
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|s| {
+                    let egui::Shape::Text(text) = s.shape else {
+                        return None;
+                    };
+                    let pos = text.pos + text.galley.size() * 0.5;
+                    let name = text.galley.text();
+                    (name.starts_with("Sample ")
+                        && options.contains(pos)
+                        && s.clip_rect.contains(pos))
+                    .then(|| (name.to_owned(), pos))
+                })
+                .collect()
+        }
+
+        fn click(&mut self, pos: Pos2) {
+            self.frame(vec![Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                self.frame(vec![Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            self.frame(vec![]);
+        }
+
+        fn open_arrow(&mut self) {
+            self.frame(vec![]);
+            self.click(self.field.right_center() + vec2(4. + ROW * 0.5, 0.));
+            assert!(self.ctx.memory(|m| m.is_popup_open(self.popup)));
+        }
+
+        fn key(&mut self, key: Key) {
+            for pressed in [true, false] {
+                self.frame(vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+        }
+    }
+
+    #[test]
+    fn arrow_popup_expands_after_loading_and_after_single_match() {
+        let normal = vec2(660., 528.);
+        let small = vec2(540., 420.);
+        for (role, size, top, minimum) in [
+            (Role::Numbers, normal, 175., 10),
+            (Role::Chinese, normal, 226., 8),
+            (Role::Ui, normal, 330., 10),
+            (Role::Both, small, 215., 6),
+            (Role::Chinese, small, 155., 6),
+        ] {
+            let mut test = PickerUi::new(role, size, top);
+            test.open_arrow();
+            assert!(test.frame(vec![]).is_empty()); // one-line loading state
+            test.ready = true;
+            for _ in 0..3 {
+                assert!(test.frame(vec![]).len() >= minimum);
+            }
+            test.frame(vec![Event::Text("Sample 07".into())]);
+            assert_eq!(test.frame(vec![]).len(), 1);
+            test.key(Key::Backspace);
+            let rows = test.frame(vec![]);
+            assert!(rows.len() >= minimum);
+            test.click(rows[4].1);
+            assert_eq!(test.selected.unwrap().name, rows[4].0);
+            assert!(!test.ctx.memory(|m| m.is_popup_open(test.popup)));
+        }
+    }
+
+    #[test]
+    fn popup_wheel_and_keyboard_navigation_reach_offscreen_rows() {
+        let mut test = PickerUi::new(Role::Ui, vec2(660., 528.), 330.);
+        test.ready = true;
+        test.open_arrow();
+        let first = test.frame(vec![]);
+        test.frame(vec![Event::PointerMoved(first[3].1)]);
+        test.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0., -5. * ROW),
+            modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..20 {
+            test.frame(vec![]);
+        }
+        assert_ne!(test.frame(vec![])[0].0, first[0].0);
+        test.key(Key::ArrowUp);
+        assert!(
+            test.frame(vec![])
+                .iter()
+                .any(|(name, _)| name == "Sample 47")
+        );
+        test.key(Key::Enter);
+        assert_eq!(test.selected.unwrap().name, "Sample 47");
+    }
 
     fn samples() -> &'static [Face] {
         static FACES: OnceLock<Vec<Face>> = OnceLock::new();

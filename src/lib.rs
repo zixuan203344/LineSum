@@ -17,6 +17,7 @@ mod tex;
 mod theme;
 mod typefaces;
 mod units;
+mod update;
 
 /// User-visible product name, Windows executable stem and default document.
 pub const DISPLAY_NAME: &str = concat!(env!("APP_ZH"), " · ", env!("APP_BRAND"));

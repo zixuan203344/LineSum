@@ -1,6 +1,6 @@
 [package]
 name = "linesum"
-version = "0.1.0"
+version = "0.1.1-dev"
 edition = "2024"
 description = "行算 · A native line-by-line calculation notebook"
 license = "MIT"
@@ -19,6 +19,9 @@ ico = "0.5"
 eframe = { version = "0.31", features = ["persistence"] }
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+semver = "1"
+sha2 = "0.10"
 num-bigint = "0.4"
 num-rational = "0.4"
 num-traits = "0.2"
@@ -37,6 +40,7 @@ raw-window-handle = "0.6.2"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
