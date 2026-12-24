@@ -14,10 +14,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Build Windows executable
-        run: cargo build --release --locked
-      - name: Verify version and package Windows files
+      - name: Build, verify version and package Windows files
         shell: pwsh
+        env:
+          CARGO_TARGET_DIR: target
         run: |
           ./.github/package-windows.ps1 -Tag $env:GITHUB_REF_NAME
       - name: Publish tagged builds unless already released
