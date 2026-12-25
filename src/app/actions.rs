@@ -60,6 +60,29 @@ impl NotebookApp {
         self.finish(ctx, caret);
     }
 
+    pub(super) fn whole_lines_selected(&self) -> bool {
+        let Range { start, end } = self.selection;
+        start < end
+            && start == self.book.range(self.book.index(start)).start
+            && end >= self.book.range(self.book.index(end - 1)).end
+    }
+
+    pub(super) fn delete_selected_lines(&mut self, ctx: &egui::Context) {
+        let Range { start, end } = self.selection;
+        let first = self.book.index(start);
+        let last = self.book.index(end - 1); // A selected newline belongs to the row above.
+        if self.book.locks.range(first..=last).next().is_some() {
+            self.set_status("已保护锁定行，请先解锁再删除");
+            return;
+        }
+        let range = match self.book.rows.get(last + 1) {
+            Some(next) => start..next.start,
+            None => start.saturating_sub(1)..end,
+        };
+        self.checkpoint(ctx);
+        self.replace(ctx, range, "");
+    }
+
     pub(super) fn input(&mut self, ctx: &egui::Context) {
         if !ctx.memory(|m| m.has_focus(editor_id())) {
             self.candidates.clear();
@@ -124,8 +147,6 @@ impl NotebookApp {
             return;
         }
         let key = |mods, k| ctx.input_mut(|i| i.consume_key(mods, k));
-        let command = Modifiers::COMMAND;
-        let shifted = command | Modifiers::SHIFT;
         if !self.candidates.is_empty() {
             let count = self.candidates.len();
             if key(Modifiers::NONE, Key::Escape) {
@@ -153,60 +174,13 @@ impl NotebookApp {
                 return;
             }
         }
-        if key(command, Key::Space) {
-            self.suggest(true);
-            return;
-        }
-        for (mods, k, action) in [
-            (shifted, Key::S, Export),
-            (shifted, Key::C, CopyExpression),
-            (shifted, Key::X, Assign('X')),
-            (shifted, Key::Y, Assign('Y')),
-            (shifted, Key::Z, Assign('Z')),
-            (command, Key::O, Import),
-            (command, Key::S, Total),
-            (command, Key::U, Units),
-            (command, Key::Slash, Comment),
-            (command, Key::L, Lock),
-        ] {
-            if key(mods, k) {
-                self.pending = Some(action);
-                return;
-            }
-        }
         let mods = ctx.input(|i| i.modifiers);
-        if key(mods, Key::Enter) {
+        if mods.is_none() && key(Modifiers::NONE, Key::Enter) {
             self.pending = Some(Commit {
-                shift: mods.shift,
-                split: mods.command,
+                shift: false,
+                split: false,
             });
             return;
-        }
-
-        // Only expand an exact selection of logical rows. Leave a caret,
-        // partial selections and word deletion to TextEdit.
-        if mods.is_none() && !self.selection.is_empty() && ctx.input(|i| i.key_pressed(Key::Delete))
-        {
-            let Range { start, end } = self.selection;
-            let first = self.book.index(start);
-            let last = self.book.index(end - 1); // A selected newline belongs to the row above.
-            if start == self.book.range(first).start
-                && end >= self.book.range(last).end
-                && key(mods, Key::Delete)
-            {
-                // Check the actual selection even if adjacent rows have identical text.
-                if self.book.locks.range(first..=last).next().is_some() {
-                    self.set_status("已保护锁定行，请先解锁再删除");
-                    return;
-                }
-                let range = match self.book.rows.get(last + 1) {
-                    Some(next) => start..next.start,
-                    None => start.saturating_sub(1)..end,
-                };
-                self.checkpoint(ctx);
-                self.replace(ctx, range, "");
-                return;
-            }
         }
 
         let index = self.row();
@@ -247,15 +221,6 @@ impl NotebookApp {
         ctx.input_mut(|i| {
             i.events.retain_mut(|event| {
                 match event {
-                    // egui-winit turns Ctrl+Shift+C/X into Copy/Cut, not Key.
-                    Event::Copy if mods.shift && mods.command => {
-                        self.pending = Some(CopyExpression);
-                        return false;
-                    }
-                    Event::Cut if mods.shift && mods.command => {
-                        self.pending = Some(Assign('X'));
-                        return false;
-                    }
                     Event::Copy if self.selection.is_empty() => {
                         copy_line = true;
                         return false;
@@ -352,6 +317,7 @@ impl NotebookApp {
         let range = self.book.range(i);
         let p = self.settings.precision;
         match action {
+            Duplicate => self.duplicate_line(ctx),
             Import => {
                 if !self.book.locks.is_empty() {
                     self.set_status("导入将替换文档，请先解锁受保护的行");
@@ -367,7 +333,11 @@ impl NotebookApp {
                             self.document = clean_document(text);
                             self.finish(ctx, 0);
                             self.book.calculate(p);
-                            self.set_status("已导入，可按 Ctrl+Z 撤销");
+                            self.set_status(
+                                self.settings
+                                    .shortcuts
+                                    .hint("已导入，可撤销", shortcuts::Action::Undo),
+                            );
                         }
                         Err(e) => self.set_status(format!("导入失败：{e}")),
                     }
@@ -455,7 +425,10 @@ impl NotebookApp {
                     if self.changed(ctx) {
                         self.book.calculate(p);
                         self.set_cursor(ctx, self.book.range(last).end);
-                        self.set_status(format!("已换算 {count} 行，Ctrl+Z 可撤销"));
+                        self.set_status(self.settings.shortcuts.hint(
+                            &format!("已换算 {count} 行，可撤销"),
+                            shortcuts::Action::Undo,
+                        ));
                     }
                 }
                 self.show_units = false;

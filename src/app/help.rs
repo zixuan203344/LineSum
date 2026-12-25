@@ -1,6 +1,7 @@
 //! Short, paged reference. Examples are copied literally, never inserted into
 //! the active calculation or folded groups without an explicit paste.
 use super::HelpPage;
+use crate::app::shortcuts::{Action, Bindings};
 use crate::syntax::settings_group;
 use eframe::egui::{self, RichText, Ui};
 use std::time::{Duration, Instant};
@@ -51,7 +52,7 @@ fn examples(ui: &mut Ui, page: HelpPage, samples: [&str; 2]) {
                 if ui
                     .add_sized([width, height], egui::Button::new(text))
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("复制示例，回到编辑区按 Ctrl+V 粘贴")
+                    .on_hover_text("复制示例，回到编辑区粘贴")
                     .clicked()
                 {
                     ui.ctx().copy_text((*source).to_owned());
@@ -63,7 +64,15 @@ fn examples(ui: &mut Ui, page: HelpPage, samples: [&str; 2]) {
     );
 }
 
-pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
+pub(super) fn input_help(ui: &mut Ui, page: HelpPage, keys: &Bindings) {
+    let key = |action| {
+        let label = keys.label(action);
+        if label.is_empty() {
+            "已禁用".to_owned()
+        } else {
+            label
+        }
+    };
     match page {
         HelpPage::Input => {
             guide(
@@ -78,10 +87,21 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                         "Enter",
                         "行中拆行。行末优先进入下方空行，否则插行。空行再按则新增一行。",
                     ),
-                    ("Shift+Enter", "向下插行续算；Ctrl+Enter 强制拆行。"),
                     (
-                        "Ctrl+空格",
-                        "补全函数、变量和单位。上下键选词，Tab 接受，Esc 关闭。",
+                        "续算与拆行",
+                        &format!(
+                            "向下插行续算（{}），强制拆行（{}）。",
+                            key(Action::Carry),
+                            key(Action::Split)
+                        ),
+                    ),
+                    (
+                        "自动补全",
+                        &format!(
+                            "显示候选（{}），上下键选词，Tab 接受，关闭（{}）。",
+                            key(Action::Complete),
+                            key(Action::Close)
+                        ),
                     ),
                 ],
             );
@@ -90,27 +110,61 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                 "编辑与保护",
                 &[
                     (
-                        "[ ]  ·  Ctrl+/",
-                        "方括号标注文字，Ctrl+/ 追加注释，按住 Alt 临时隐藏。",
+                        "标签与注释",
+                        &format!(
+                            "用 [ ] 标注文字，追加注释（{}），按住 Alt 临时隐藏。",
+                            key(Action::Comment)
+                        ),
                     ),
-                    ("Ctrl+C", "复制选区或整行；Ctrl+Shift+C 只复制算式。"),
-                    ("Ctrl+L", "锁定或解锁当前行，防止误删。也可单击左侧行号。"),
                     (
-                        "Ctrl+Z  ·  Ctrl+Y",
-                        "撤销或重做编辑，批量换算和替换可整体撤销。",
+                        "复制到剪贴板",
+                        &format!(
+                            "复制选区或整行（{}），只复制算式（{}）。",
+                            key(Action::Copy),
+                            key(Action::CopyExpression)
+                        ),
+                    ),
+                    (
+                        "整行操作",
+                        &format!(
+                            "在下方复制当前行（{}）；删除选中整行（{}）。",
+                            key(Action::Duplicate),
+                            key(Action::DeleteLine)
+                        ),
+                    ),
+                    (
+                        "行锁",
+                        &format!(
+                            "锁定或解锁当前行（{}），也可单击左侧行号。",
+                            key(Action::Lock)
+                        ),
+                    ),
+                    (
+                        "撤销与重做",
+                        &format!(
+                            "撤销（{}），重做（{}）。批量换算和替换可整体撤销。",
+                            key(Action::Undo),
+                            key(Action::Redo)
+                        ),
                     ),
                 ],
             );
             examples(ui, page, ["3500 × 12 = + 8000", "3[箱] × 12[件]"]);
         }
         HelpPage::Sections => {
+            let rename = keys.label(Action::RenameGroup);
+            let rename = if rename.is_empty() {
+                "右键".to_owned()
+            } else {
+                format!("右键或 {rename}")
+            };
             guide(
                 ui,
                 "分段与变量",
                 &[
                     (
                         "分隔行  ---",
-                        "单独一行输入 ---。单击折叠或展开该段，双击重命名。",
+                        &format!("单独一行输入 ---。单击仅定位，双击折叠或展开，{rename}重命名。"),
                     ),
                     (
                         "局部  ·  @全局",
@@ -121,8 +175,13 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                         "引用本段最近的有效结果。变量与常量重名时状态栏会闪烁提示。",
                     ),
                     (
-                        "Ctrl+Shift+X/Y/Z",
-                        "将当前算式赋给 X、Y 或 Z。工具栏单击插入，双击赋值。",
+                        "快捷赋值",
+                        &format!(
+                            "X（{}）、Y（{}）、Z（{}）。工具栏双击赋值。",
+                            key(Action::AssignX),
+                            key(Action::AssignY),
+                            key(Action::AssignZ)
+                        ),
                     ),
                 ],
             );
@@ -131,12 +190,20 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                 "查找与替换",
                 &[
                     (
-                        "Ctrl+F",
-                        "可查输入区、结果区或两者。先选中文字可限定「仅选区」。",
+                        "查找替换",
+                        &format!(
+                            "打开查找（{}）。可查输入、结果或仅选区，支持正则和区分大小写。",
+                            key(Action::Find)
+                        ),
                     ),
                     (
-                        "Enter  ·  Shift+Enter",
-                        "跳到下一处、上一处；Esc 关闭。可区分大小写或用正则。",
+                        "定位匹配项",
+                        &format!(
+                            "下一处（{}），上一处（{}），关闭（{}）。",
+                            key(Action::Next),
+                            key(Action::Previous),
+                            key(Action::Close)
+                        ),
                     ),
                     (
                         "替换当前 / 全部",
@@ -206,7 +273,13 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                         "转  ·  as  ·  to",
                         "输入「转」只列出可换算的单位。不提供外汇汇率。",
                     ),
-                    ("Ctrl+U", "换算当前行或选中行；无单位数值按左侧单位解释。"),
+                    (
+                        "换算工具",
+                        &format!(
+                            "换算当前行或选中行（{}）；无单位数值按左侧单位解释。",
+                            key(Action::Units)
+                        ),
+                    ),
                     (
                         "混合加减",
                         "纯数字按基础单位计：1 公里 + 500 得 1.5 公里，1 万元 + 1 得 10001 元。",
@@ -218,8 +291,11 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                 "结果与核账",
                 &[
                     (
-                        "Ctrl+S  求和",
-                        "合计各行末尾结果并复制，跳过旧的 [合计] 行。",
+                        "求和",
+                        &format!(
+                            "合计各行末尾结果并复制（{}），跳过旧的 [合计] 行。",
+                            key(Action::Total)
+                        ),
                     ),
                     ("金额", "查看人民币大小写，调整千分位和小数位后复制。"),
                     ("右侧结果", "单击复制，悬停看读数和金额，右键查看完整步骤。"),
@@ -243,8 +319,11 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                         "输入或浏览选择新路径，确认后另存并切换，保留原文件。",
                     ),
                     (
-                        "列表  ·  Ctrl+Shift+F",
-                        "点顶部「列表」显示或收起文件列表，双击文件切换算式。",
+                        "文件列表",
+                        &format!(
+                            "显示或收起列表（{}），双击文件切换算式。",
+                            key(Action::Files)
+                        ),
                     ),
                 ],
             );
@@ -264,8 +343,18 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                 ui,
                 "导入与导出",
                 &[
-                    ("Ctrl+Shift+S", "导出 UTF-8 文本副本。Ctrl+S 用于合计。"),
-                    ("Ctrl+O", "导入会替换当前文档，请先解锁；可按 Ctrl+Z 撤销。"),
+                    (
+                        "导出",
+                        &format!("导出 UTF-8 文本副本（{}）。", key(Action::Export)),
+                    ),
+                    (
+                        "导入",
+                        &format!(
+                            "导入（{}）会替换当前文档，请先解锁。可撤销（{}）。",
+                            key(Action::Import),
+                            key(Action::Undo)
+                        ),
+                    ),
                 ],
             );
         }
@@ -299,7 +388,13 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                         "启动时在后台检查新版本，也可到「关于」手动检查。",
                     ),
                     ("置顶与贴边", "启用贴边后，失焦收起，移入边条恢复。"),
-                    ("关闭主窗口", "默认退出，也可选最小化。Ctrl+Q 保存并退出。"),
+                    (
+                        "关闭主窗口",
+                        &format!(
+                            "默认退出，也可选最小化。保存并退出（{}）。",
+                            key(Action::Quit)
+                        ),
+                    ),
                     (
                         "系统托盘",
                         "运行时常驻；单击恢复，右键可置顶、设置或保存退出。",
@@ -310,8 +405,8 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage) {
                 ui,
                 "常规  /  快捷键",
                 &[(
-                    "全局热键",
-                    "启用后按 F8 定位到末尾空行，再按收起。可自定义。",
+                    "自定义按键",
+                    "每项可单独开关或改键。全局热键（默认 F8）唤起到末行，再按收起。",
                 )],
             );
         }

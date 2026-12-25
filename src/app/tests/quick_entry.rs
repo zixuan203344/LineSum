@@ -49,6 +49,7 @@ fn quick_entry_reveals_the_last_section_and_dismisses_search_and_completions() {
     let mut t = UiTest::new("12\n--- [测试]\n4\n");
     let frame = t.frame(vec![], Modifiers::NONE);
     t.click(label_center(&frame, "测试"));
+    t.click(label_center(&frame, "测试"));
     for _ in 0..34 {
         t.run(vec![], Modifiers::NONE);
     }

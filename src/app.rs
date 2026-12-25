@@ -20,11 +20,13 @@ use std::{
 };
 
 mod actions;
+mod duplicate;
 mod files;
 mod grouping;
 mod groups;
 mod panels;
 mod search;
+pub(crate) mod shortcuts;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -58,6 +60,7 @@ pub(crate) struct Settings {
     pub(crate) appearance: Appearance,
     hover: HoverSettings,
     desktop: DesktopSettings,
+    pub(crate) shortcuts: shortcuts::Bindings,
 }
 
 impl Default for Settings {
@@ -82,6 +85,7 @@ impl Default for Settings {
             appearance: Appearance::default(),
             hover: HoverSettings::default(),
             desktop: DesktopSettings::default(),
+            shortcuts: Default::default(),
         }
     }
 }
@@ -111,6 +115,7 @@ pub(crate) enum Command {
     Function(&'static str),
     Assign(char),
     CopyExpression,
+    Duplicate,
     Lock,
     Comment,
     Commit { shift: bool, split: bool },
@@ -137,6 +142,7 @@ pub struct NotebookApp {
     pub(crate) pending: Option<Command>,
     pub(crate) show_settings: bool,
     settings_viewport: Option<egui::ViewportBuilder>,
+    shortcut_editor: shortcuts::Editor,
     quit_requested: bool,
     startup: crate::startup::Startup,
     updater: crate::update::Updater,
@@ -198,6 +204,7 @@ impl NotebookApp {
             pending: None,
             show_settings: false,
             settings_viewport: None,
+            shortcut_editor: Default::default(),
             quit_requested: false,
             startup: Default::default(),
             updater: Default::default(),
@@ -478,6 +485,10 @@ impl eframe::App for NotebookApp {
             ctx.memory_mut(|m| m.request_focus(editor_id()));
             self.focus_editor = false;
         }
+        if self.show_settings && ctx.embed_viewports() {
+            self.shortcut_editor
+                .capture(ctx, &mut self.settings.shortcuts, &self.settings.desktop);
+        }
         let body = crate::shadow::begin_window(ctx, &self.settings.appearance.shadow, theme);
         let inset =
             ((body.left() - ctx.screen_rect().left()) * ctx.pixels_per_point()).round() as u16;
@@ -488,10 +499,7 @@ impl eframe::App for NotebookApp {
         let opacity = self.settings.opacity as f32 / 100.;
         paint_window_backdrop(ctx, opacity, body);
         let (bottom, mut window_action) = show_title_bar(ctx, self);
-        if !exiting
-            && !self.ime
-            && ctx.input_mut(|i| i.focused && i.consume_key(Modifiers::COMMAND, Key::Q))
-        {
+        if !exiting && self.route_shortcuts(ctx) {
             self.quit_requested = true;
             window_action = Some(egui::ViewportCommand::Close);
         }
@@ -530,18 +538,7 @@ impl eframe::App for NotebookApp {
             self.settings.radix,
             self.settings.precision,
         );
-        if !self.ime
-            && ctx.input_mut(|i| {
-                i.focused && i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::F)
-            })
-        {
-            self.toggle_files(ctx);
-        } else if !self.ime
-            && ctx.input_mut(|i| i.focused && i.consume_key(Modifiers::COMMAND, Key::F))
-        {
-            self.open_search(ctx);
-            self.candidates.clear();
-        } else {
+        if !(self.show_settings && ctx.embed_viewports() && self.shortcut_editor.recording()) {
             self.input(ctx);
         }
         if let Some(command) = self.pending.take() {

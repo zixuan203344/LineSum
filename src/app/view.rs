@@ -328,15 +328,27 @@ impl NotebookApp {
                     self.set_cursor(&ctx, at.min(self.book.chars));
                 }
                 output.response.context_menu(|ui| {
-                    for (label, action) in [
-                        ("复制表达式    Ctrl+Shift+C", Command::CopyExpression),
-                        ("添加注释       Ctrl+/", Command::Comment),
-                        ("锁定 / 解锁   Ctrl+L", Command::Lock),
-                        ("合计              Ctrl+S", Command::Total),
-                        ("单位换算       Ctrl+U", Command::Units),
-                        ("金额转换", Command::Money),
+                    use shortcuts::Action as Hot;
+                    for (label, action, key) in [
+                        ("复制当前行", Command::Duplicate, Some(Hot::Duplicate)),
+                        (
+                            "复制表达式",
+                            Command::CopyExpression,
+                            Some(Hot::CopyExpression),
+                        ),
+                        ("添加注释", Command::Comment, Some(Hot::Comment)),
+                        ("锁定 / 解锁", Command::Lock, Some(Hot::Lock)),
+                        ("合计", Command::Total, Some(Hot::Total)),
+                        ("单位换算", Command::Units, Some(Hot::Units)),
+                        ("金额转换", Command::Money, None),
                     ] {
-                        if ui.button(label).clicked() {
+                        let shortcut = key
+                            .map(|k| self.settings.shortcuts.label(k))
+                            .unwrap_or_default();
+                        if ui
+                            .add(egui::Button::new(label).shortcut_text(shortcut))
+                            .clicked()
+                        {
                             self.pending = Some(action);
                             ui.close_menu();
                         }

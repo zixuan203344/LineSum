@@ -1,4 +1,6 @@
 //! Exercise the same event stream used by eframe, without a native window.
+mod duplicate;
+mod key_bindings;
 mod quick_entry;
 
 use super::*;
@@ -438,10 +440,9 @@ fn enter_at_line_end_inserts_before_occupied_row_and_undo_restores_it() {
 fn enter_before_a_folded_group_keeps_its_body_hidden() {
     let mut t = UiTest::new("甲=3\n--- [乙]\n2+3");
     let frame = t.frame(vec![], Modifiers::NONE);
-    t.click(label_center(&frame, "乙"));
-    for _ in 0..34 {
-        t.run(vec![], Modifiers::NONE);
-    }
+    let header = label_center(&frame, "乙");
+    t.click(header);
+    t.click(header);
     assert!(t.app.groups.hidden(2));
     t.app.settings.spacing = true;
     t.app.set_cursor(&t.ctx, 3);
@@ -1115,20 +1116,72 @@ fn replace_all_is_one_undo_step() {
 }
 
 #[test]
-fn double_click_renames_without_collapsing() {
+fn clicking_a_separator_only_positions_the_caret_and_f2_renames_it() {
     let mut t = UiTest::new("--- [甲]\n4+5");
     let frame = t.frame(vec![], Modifiers::NONE);
     let pos = label_center(&frame, "甲");
     t.click(pos);
-    t.click(pos);
+    for _ in 0..34 {
+        t.run(vec![], Modifiers::NONE);
+    }
+    assert_eq!(t.app.row(), 0);
+    assert!(!t.app.groups.has_folds());
+    assert!(t.app.dirty.is_none());
+    t.key(Key::F2, Modifiers::NONE);
     t.run(vec![], Modifiers::NONE);
     t.text("样例");
     t.key(Key::Enter, Modifiers::NONE);
-    for _ in 0..31 {
-        t.run(vec![], Modifiers::NONE);
-    }
     assert_eq!(t.app.document, "--- [样例]\n4+5");
     assert!(!t.app.groups.has_folds());
+}
+
+#[test]
+fn only_double_clicks_on_the_same_separator_toggle_its_section() {
+    let source = "--- [甲]\n4+5\n--- [乙]\n6+7";
+    let mut t = UiTest::new(source);
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let top = label_center(&frame, "甲");
+    let below = label_center(&frame, "乙");
+    t.click(top);
+    t.click(below);
+    assert!(!t.app.groups.has_folds());
+    t.click(below);
+    assert!(t.app.groups.hidden(3));
+    assert!(!t.app.groups.hidden(1));
+    t.click(below);
+    assert!(t.app.groups.hidden(3));
+    t.click(below);
+    assert!(!t.app.groups.has_folds());
+    assert_eq!(t.app.document, source);
+    assert!(t.app.dirty.is_none());
+}
+
+#[test]
+fn separator_context_menu_renames_the_clicked_group_while_folded() {
+    let mut t = UiTest::new("--- [甲]\n4+5\n--- [乙]\n6+7");
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let pos = label_center(&frame, "甲");
+    t.click(pos);
+    t.click(pos);
+    t.app.set_cursor(&t.ctx, t.app.book.chars);
+    t.run(vec![], Modifiers::NONE);
+    t.event(Event::PointerMoved(pos));
+    for pressed in [true, false] {
+        t.event(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    t.run(vec![], Modifiers::NONE);
+    let frame = t.frame(vec![], Modifiers::NONE);
+    t.click(label_center(&frame, "重命名分组"));
+    t.run(vec![], Modifiers::NONE);
+    t.text("新组名");
+    t.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(t.app.document, "--- [新组名]\n4+5\n--- [乙]\n6+7");
+    assert!(t.app.groups.hidden(1));
 }
 
 #[test]
@@ -1138,9 +1191,7 @@ fn find_opens_at_top_right_and_reveals_collapsed_matches() {
     let top = label_center(&frame, "甲");
     let below = label_center(&frame, "乙");
     t.click(top);
-    for _ in 0..34 {
-        t.run(vec![], Modifiers::NONE);
-    }
+    t.click(top);
     assert!(t.app.groups.hidden(1));
     let frame = t.frame(vec![], Modifiers::NONE);
     assert!(label_center(&frame, "乙").y < below.y - 25.);

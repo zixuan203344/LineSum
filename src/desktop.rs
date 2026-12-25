@@ -70,6 +70,16 @@ impl Default for DesktopSettings {
     }
 }
 
+impl DesktopSettings {
+    pub(crate) fn active_hotkey(&self) -> Option<String> {
+        #[cfg(windows)]
+        if self.hotkey {
+            return Some(self.key_label());
+        }
+        None
+    }
+}
+
 #[cfg(not(windows))]
 #[derive(Default)]
 pub struct Desktop {}
@@ -179,7 +189,7 @@ mod windows {
     }
 
     impl DesktopSettings {
-        fn key_label(&self) -> String {
+        pub(super) fn key_label(&self) -> String {
             let mut label = String::new();
             for (enabled, name) in [
                 (self.ctrl, "Ctrl+"),

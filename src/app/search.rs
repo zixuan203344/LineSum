@@ -81,6 +81,10 @@ impl Default for Search {
     }
 }
 
+pub(super) fn editing(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.has_focus(query_id()) || m.has_focus(replacement_id()))
+}
+
 impl Search {
     pub(super) fn is_open(&self) -> bool {
         self.open
@@ -342,12 +346,24 @@ fn replacement_id() -> egui::Id {
 }
 
 impl Search {
-    fn status(&self, book: &Notebook) -> String {
+    fn status(&self, book: &Notebook, keys: &super::shortcuts::Bindings) -> String {
         if let Some(err) = &self.error {
             return err.clone();
         }
         if self.query.is_empty() {
-            return "Enter 下一处 · Shift+Enter 上一处 · Esc 关闭".into();
+            use super::shortcuts::Action as Hot;
+            return [
+                (Hot::Next, "下一处"),
+                (Hot::Previous, "上一处"),
+                (Hot::Close, "关闭"),
+            ]
+            .into_iter()
+            .filter_map(|(a, s)| {
+                let k = keys.label(a);
+                (!k.is_empty()).then(|| format!("{k} {s}"))
+            })
+            .collect::<Vec<_>>()
+            .join(" · ");
         }
         if self.next_row.is_some() {
             return format!("查找中…  已找到 {} 处", self.hits.len());
@@ -376,7 +392,13 @@ impl Search {
         text
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui, book: &Notebook) -> (bool, Option<Action>) {
+    fn controls(
+        &mut self,
+        ui: &mut egui::Ui,
+        book: &Notebook,
+        keys: &super::shortcuts::Bindings,
+    ) -> (bool, Option<Action>) {
+        use super::shortcuts::Action as Hot;
         let mut action = None;
         let mut changed = false;
         let ready = self.next_row.is_none() && !self.hits.is_empty();
@@ -409,12 +431,12 @@ impl Search {
                 state.store(ui.ctx(), field.id);
             }
             for (label, command, shortcut) in [
-                ("上一处", Action::Previous, "Shift+Enter"),
-                ("下一处", Action::Next, "Enter"),
+                ("上一处", Action::Previous, Hot::Previous),
+                ("下一处", Action::Next, Hot::Next),
             ] {
                 if ui
                     .add_enabled(ready, egui::Button::new(label).min_size(button_size))
-                    .on_hover_text(shortcut)
+                    .on_hover_text(keys.hint(label, shortcut))
                     .clicked()
                 {
                     action = Some(command);
@@ -481,11 +503,11 @@ impl Search {
             if self.selection.is_some() {
                 changed |= ui
                     .checkbox(&mut self.selection_only, "仅选区")
-                    .on_hover_text("限制到按 Ctrl+F 时的选区，结果按选中行查找")
+                    .on_hover_text("限制到打开查找时的选区，结果按选中行查找")
                     .changed();
             }
         });
-        let status = self.status(book);
+        let status = self.status(book, keys);
         let color = if self.error.is_some() {
             ui.visuals().error_fg_color
         } else {
@@ -493,7 +515,7 @@ impl Search {
         };
         ui.add(egui::Label::new(RichText::new(&status).color(color)).truncate())
             .on_hover_text(status);
-        ui.weak("结果只读。替换只修改未锁定的输入行，可按 Ctrl+Z 撤销。");
+        ui.weak(keys.hint("结果只读。替换只修改未锁定的输入行，可撤销。", Hot::Undo));
         (changed, action)
     }
 }
@@ -580,7 +602,7 @@ impl NotebookApp {
         }
         let mut open = true;
         let mut key = None;
-        let editing = ctx.memory(|m| m.has_focus(query_id()) || m.has_focus(replacement_id()));
+        let editing = editing(ctx);
         ctx.input_mut(|i| {
             if !i.events.iter().any(|e| matches!(e, Event::Ime(_))) {
                 if i.consume_key(Modifiers::NONE, Key::Escape) {
@@ -606,7 +628,9 @@ impl NotebookApp {
             .resizable(false)
             .show(ctx, |ui| {
                 ui.set_width(width);
-                (changed, click) = self.search.controls(ui, &self.book);
+                (changed, click) = self
+                    .search
+                    .controls(ui, &self.book, &self.settings.shortcuts);
             });
         if !open {
             self.search.invalidate();

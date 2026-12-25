@@ -1,6 +1,7 @@
 use super::*;
 use crate::syntax::{AppearancePage, settings_group};
 use Command::*;
+use shortcuts::Action as Hot;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
 enum SettingsTab {
@@ -125,32 +126,6 @@ fn settings_builder(ctx: &egui::Context) -> egui::ViewportBuilder {
         builder = builder.with_position(pos);
     }
     builder
-}
-
-fn shortcut_guide(ui: &mut egui::Ui) {
-    settings_group(ui, "常用快捷键", |ui| {
-        egui::Grid::new("quick-keys")
-            .num_columns(4)
-            .spacing(egui::vec2(14., 8.))
-            .show(ui, |ui| {
-                for (key, action, other, other_action) in [
-                    ("Ctrl+F", "查找替换", "Ctrl+空格", "自动补全"),
-                    ("Ctrl+S", "合计", "Ctrl+U", "单位换算"),
-                    ("Ctrl+O", "导入", "Ctrl+Shift+S", "导出"),
-                    ("Ctrl+Shift+F", "文件列表", "Ctrl+Shift+C", "复制算式"),
-                    ("Ctrl+L", "行锁", "Ctrl+/", "添加注释"),
-                    ("Ctrl+Enter", "拆行", "Shift+Enter", "向下续算"),
-                    ("Ctrl+Z", "撤销", "Ctrl+Y", "重做"),
-                    ("Ctrl+Q", "保存退出", "Esc", "关闭弹窗"),
-                ] {
-                    ui.code(key);
-                    ui.label(action);
-                    ui.code(other);
-                    ui.label(other_action);
-                    ui.end_row();
-                }
-            });
-    });
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -296,12 +271,26 @@ impl NotebookApp {
                         &mut self.settings.carry,
                         if wide { "换行续算" } else { "续算" },
                     )
-                    .on_hover_text("回车到空行时带入结果，Shift+Enter 可插入新行");
+                    .on_hover_text(
+                        self.settings
+                            .shortcuts
+                            .hint("回车到空行时带入结果，插行续算", Hot::Carry),
+                    );
                     ui.separator();
                     for (label, help, command) in [
-                        ("求和", "预览合计；Ctrl+S 直接插入并复制", PreviewTotal),
-                        ("金额", "中文大小写金额", Money),
-                        ("换算", "换算当前或选中行  Ctrl+U", Units),
+                        (
+                            "求和",
+                            self.settings
+                                .shortcuts
+                                .hint("预览合计；直接插入并复制", Hot::Total),
+                            PreviewTotal,
+                        ),
+                        ("金额", "中文大小写金额".to_owned(), Money),
+                        (
+                            "换算",
+                            self.settings.shortcuts.hint("换算当前或选中行", Hot::Units),
+                            Units,
+                        ),
                     ] {
                         if ui
                             .add_sized(
@@ -330,8 +319,14 @@ impl NotebookApp {
                                     .binding_row(self.row() + 1, &label)
                                     .and_then(|i| self.book.rows[i].labels.last())
                                     .map_or("尚未赋值", String::as_str);
-                                ui.label(format!(
-                                    "{label} = {value}\n单击插入，双击赋值  Ctrl+Shift+{label}"
+                                let action = match name {
+                                    'X' => Hot::AssignX,
+                                    'Y' => Hot::AssignY,
+                                    _ => Hot::AssignZ,
+                                };
+                                ui.label(self.settings.shortcuts.hint(
+                                    &format!("{label} = {value}\n单击插入，双击赋值"),
+                                    action,
                                 ));
                             });
                         if response.double_clicked() {
@@ -369,7 +364,9 @@ impl NotebookApp {
                         let locked = self.book.locks.contains(&self.row());
                         if ui
                             .button(if locked { "解锁" } else { "锁定" })
-                            .on_hover_text("防止误删当前行  Ctrl+L")
+                            .on_hover_text(
+                                self.settings.shortcuts.hint("防止误删当前行", Hot::Lock),
+                            )
                             .clicked()
                         {
                             self.pending = Some(Lock);
@@ -437,7 +434,10 @@ impl NotebookApp {
                         } else if self.dirty.is_some() {
                             "编辑中…".into()
                         } else {
-                            format!("自动保存至 {}  ·  Ctrl+空格 补全", self.sheet_title())
+                            self.settings.shortcuts.hint(
+                                &format!("自动保存至 {}  ·  补全", self.sheet_title()),
+                                Hot::Complete,
+                            )
                         };
                         let text = RichText::new(&message);
                         let text = if let Some((_, at)) = &self.constant_alert {
@@ -541,7 +541,10 @@ impl NotebookApp {
                 ctx.request_repaint_of(egui::ViewportId::ROOT);
                 return None;
             }
-            let escape_free = !ctx.memory(|m| m.any_popup_open() || m.focused().is_some());
+            let escape_free = !self.shortcut_editor.recording()
+                && !ctx.memory(|m| m.any_popup_open() || m.focused().is_some());
+            self.shortcut_editor
+                .capture(ctx, &mut self.settings.shortcuts, &self.settings.desktop);
             let panel = egui::CentralPanel::default()
                 .frame(
                     egui::Frame::central_panel(&ctx.style())
@@ -549,7 +552,7 @@ impl NotebookApp {
                 )
                 .show(ctx, |ui| self.settings_content(ui));
             // Give active text fields, drop-downs and popups first use of Esc.
-            if escape_free && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if escape_free && self.settings.shortcuts.close_settings(ctx) {
                 self.show_settings = false;
             }
             Some(panel.inner)
@@ -568,6 +571,7 @@ impl NotebookApp {
             ctx.request_repaint();
         }
         if !self.show_settings {
+            self.shortcut_editor.reset();
             self.settings_viewport = None;
             ctx.request_repaint();
         }
@@ -622,6 +626,9 @@ impl NotebookApp {
             }
             _ => id,
         };
+        if tab != SettingsTab::General || general != GeneralPage::Shortcuts {
+            self.shortcut_editor.reset();
+        }
         let scroll = egui::ScrollArea::vertical()
             .id_salt(scroll_id)
             .auto_shrink([false, false]);
@@ -646,7 +653,7 @@ impl NotebookApp {
                             col[0].checkbox(&mut s.autocomplete, "自动补全");
                             col[1].checkbox(&mut s.smart_paste, "粘贴文字转标签");
                         });
-                        ui.weak("按 Ctrl+空格 补全函数、变量和单位。输入「2 海里转」只会列出可换算的长度单位。");
+                        ui.weak(s.shortcuts.hint("输入「2 海里转」只列出可换算的长度单位。手动补全",Hot::Complete));
                     });
                     settings_group(ui, "自动格式", |ui| {
                         ui.columns(2, |col| {
@@ -665,7 +672,7 @@ impl NotebookApp {
                     s.hover.settings_ui(ui);
                 }
                 SettingsTab::General => self.general_settings(ui, general),
-                SettingsTab::Help => input_help(ui, help),
+                SettingsTab::Help => input_help(ui, help, &s.shortcuts),
                 SettingsTab::About => about(ui, &mut self.updater),
             }
         })
@@ -725,13 +732,15 @@ impl NotebookApp {
                                 egui::ViewportCommand::Close,
                             );
                         }
-                        ui.weak("也可以在主窗口按 Ctrl+Q 保存并退出。");
+                        ui.weak(s.shortcuts.hint("在主窗口保存并退出", Hot::Quit));
                     });
                 });
             }
             GeneralPage::Shortcuts => {
+                let before = s.desktop;
                 self.desktop.hotkey_ui(ui, &mut s.desktop);
-                shortcut_guide(ui);
+                self.shortcut_editor
+                    .ui(ui, &mut s.shortcuts, &mut s.desktop, before);
             }
         }
     }
@@ -802,7 +811,10 @@ impl NotebookApp {
                                 ctx.copy_text(remove_thousands_separators(total));
                                 copied = true;
                             }
-                            ui.weak("Esc 关闭");
+                            let key = self.settings.shortcuts.label(Hot::Close);
+                            if !key.is_empty() {
+                                ui.weak(format!("{key} 关闭"));
+                            }
                         });
                     }
                     Err(message) => {

@@ -1,4 +1,4 @@
-use crate::app::{Command, NotebookApp};
+use crate::app::{Command, NotebookApp, shortcuts::Action};
 use eframe::egui::{self, Color32, FontId, RichText};
 use std::path::PathBuf;
 
@@ -153,7 +153,13 @@ pub fn show_title_bar(
                     egui::Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("显示 / 隐藏文件列表  Ctrl+Shift+F");
+                .on_hover_ui(|ui| {
+                    ui.label(
+                        app.settings
+                            .shortcuts
+                            .hint("显示 / 隐藏文件列表", Action::Files),
+                    );
+                });
             if files.clicked() {
                 app.toggle_files(ctx);
             }
@@ -243,14 +249,18 @@ pub fn show_title_bar(
                     }
                     if ui
                         .button("导出")
-                        .on_hover_text("导出文本  Ctrl+Shift+S")
+                        .on_hover_ui(|ui| {
+                            ui.label(app.settings.shortcuts.hint("导出文本", Action::Export));
+                        })
                         .clicked()
                     {
                         app.pending = Some(Command::Export);
                     }
                     if ui
                         .button("导入")
-                        .on_hover_text("导入文本  Ctrl+O")
+                        .on_hover_ui(|ui| {
+                            ui.label(app.settings.shortcuts.hint("导入文本", Action::Import));
+                        })
                         .clicked()
                     {
                         app.pending = Some(Command::Import);
@@ -258,10 +268,13 @@ pub fn show_title_bar(
                     let shown = app.files_shown();
                     if ui
                         .add(egui::Button::new("列表").selected(shown))
-                        .on_hover_text(if shown {
-                            "收起文件列表  Ctrl+Shift+F"
-                        } else {
-                            "显示文件列表  Ctrl+Shift+F"
+                        .on_hover_ui(|ui| {
+                            let label = if shown {
+                                "收起文件列表"
+                            } else {
+                                "显示文件列表"
+                            };
+                            ui.label(app.settings.shortcuts.hint(label, Action::Files));
                         })
                         .clicked()
                     {

@@ -6,13 +6,15 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.3 for Windows x64
+## Download LineSum v0.1.4 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.3/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.3/LineSum-v0.1.3-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.3)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.4/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.4/LineSum-v0.1.4-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.4)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
 
-**New in v0.1.3:** Toggle **设置 → 输入与计算 → 自动格式 → 显示千分位** to show or hide thousands separators in successfully calculated expressions. The display updates immediately, without changing the results or the text you copy and save.
+**New in v0.1.4:** Press `Ctrl+D` to duplicate the current line, double-click a divider to fold or expand a section, and press `F2` on a divider to rename it. Manage individual shortcuts in **设置 → 常规 → 快捷键**.
+
+Toggle **设置 → 输入与计算 → 自动格式 → 显示千分位** to show or hide thousands separators in successfully calculated expressions. The display updates immediately, without changing the results or the text you copy and save.
 
 Windows runs one instance per login session. Launching the executable again restores the existing window from the background, taskbar or tray without moving the caret. For quick entry, enable `F8` under **设置 → 常规 → 快捷键**. It focuses the last blank line or creates one as needed. The completion popup fits up to ten whole suggestions above or below the caret.
 
@@ -76,7 +78,7 @@ Click DEG/RAD in the toolbar to change the trigonometric angle mode. The adjacen
 
 ## Sections and display
 
-Type `---` on its own line to start a section. Click the divider to fold the following group without affecting evaluation. Double-click to rename it; the saved text becomes `--- [Name]`. Local names (`rate`) and previous-result shortcuts reset at each divider. Globals keep the `@` prefix in both definitions and references: `@rate = 0.13`, then `100 * @rate` in a later section.
+Type `---` on its own line to start a section. A single click focuses the divider. Double-click to fold or expand its section without affecting calculations. To rename it, click the divider and press `F2`, or right-click and choose **重命名**. The title is saved as `--- [Name]`. Local names (`rate`) and previous-result shortcuts reset at each divider. Globals keep the `@` prefix in both definitions and references: `@rate = 0.13`, then `100 * @rate` in a later section.
 
 **Demo:** Change the tax rate to update totals across sections, type pinyin to complete a Chinese unit name, and use `转` to see compatible conversions.
 
@@ -105,7 +107,7 @@ Inline `$...$` spans display common LaTeX math, including fractions, scripts, ro
 | --- | --- |
 | 启动与窗口 | Start at Windows sign-in, launch silently to the tray (静默启动), check for updates on startup, pin the window or enable edge hiding. Silent launch applies to manual launches too. Click the tray icon to restore. The close button can separately exit or minimize to the taskbar or tray. |
 | 文件与保存 | Check or change the autosave path, show the file list, create a document or add files. |
-| 快捷键 | Enable the optional Windows quick-entry hotkey (default `F8`). Press once to focus a blank line at the end, and again to minimize. Change the key or modifiers here. |
+| 快捷键 | Enable, disable or reassign individual shortcuts. The optional Windows quick-entry hotkey defaults to `F8`. Press once to focus a blank line at the end, and again to minimize. |
 
 On Windows x64, **关于 → 检查更新** checks the latest stable GitHub release. Automatic checks are off by default. If enabled, they run in the background after startup. Review the notes and choose **下载并更新** to download and check the size and SHA-256 before replacing the executable. The previous version is kept as a backup. Exit and reopen LineSum to use the new version.
 
@@ -152,8 +154,12 @@ Press `Ctrl+Shift+F` to toggle the sidebar. Create a file, add multiple `.txt` f
 
 ## Keyboard shortcuts
 
+This guide uses the default key bindings. In **设置 → 常规 → 快捷键**, you can change a binding or restore its default. If a shortcut is already in use, LineSum flags the conflict. Standard text commands such as cut and paste keep their usual shortcuts.
+
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl+D` | Insert a duplicate below the current line, even with only part of the line selected. The clipboard stays unchanged. |
+| `F2` | Rename the focused divider |
 | `Ctrl+Shift+F` | Show or hide the file list |
 | `Ctrl+O` / `Ctrl+Shift+S` | Import / export text |
 | `Ctrl+S` | Insert and copy a total |

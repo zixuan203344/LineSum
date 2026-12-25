@@ -9,7 +9,7 @@ use std::collections::HashMap;
 pub(super) struct Groups {
     // Sorted by header; the two endpoints are always visible.
     folds: Vec<Fold>,
-    pending: Option<(usize, f64)>,
+    last_header_click: Option<(usize, f64)>,
     rename: Option<Rename>,
 }
 
@@ -93,8 +93,8 @@ impl Groups {
     }
 
     pub(super) fn sync(&mut self, book: &Notebook) {
-        // A delayed click must never act on a different row after an edit.
-        self.pending = None;
+        // An edit can put an unrelated separator at the same row.
+        self.last_header_click = None;
         self.rename = None;
         if self.folds.is_empty() {
             return;
@@ -204,51 +204,85 @@ impl NotebookApp {
             if clipped {
                 ui.label(label);
             }
-            ui.label(if folded {
-                "单击展开 · 双击重命名"
+            let action = if folded {
+                "双击展开"
             } else {
-                "单击折叠 · 双击重命名"
+                "双击折叠"
+            };
+            let key = self
+                .settings
+                .shortcuts
+                .label(super::shortcuts::Action::RenameGroup);
+            ui.label(if key.is_empty() {
+                format!("{action} · 右键重命名")
+            } else {
+                format!("{action} · {key} 或右键重命名")
             });
         });
-        if !response.clicked() {
-            return;
-        }
         let ctx = ui.ctx();
-        let now = ctx.input(|i| i.time);
-        let delay = ctx.options(|o| o.input_options.max_double_click_delay);
-        let previous = self.groups.pending.take();
-        if previous.is_some_and(|(row, until)| row == n && now <= until) {
-            if self.book.locks.contains(&n) {
-                self.set_status("分隔行已锁定，请先解锁再重命名");
-                self.focus_editor = true;
-            } else {
-                self.groups.rename = Some(Rename {
-                    header: n,
-                    draft: title.to_owned(),
-                    select_all: true,
-                    composing: false,
-                });
-                self.focus_editor = false;
-                self.candidates.clear();
+        if response.clicked() || response.secondary_clicked() {
+            self.candidates.clear();
+            self.set_cursor(ctx, self.book.range(n).end);
+            self.scroll_to_cursor = false;
+            let previous = self.groups.last_header_click.take();
+            if response.clicked() {
+                // egui's click count is global: two different headers must
+                // never count as a double-click. No delayed single-click action.
+                let now = ctx.input(|i| i.time);
+                let delay = ctx.options(|o| o.input_options.max_double_click_delay);
+                if previous.is_some_and(|(row, time)| row == n && now - time <= delay) {
+                    self.toggle_group(ctx, n);
+                } else {
+                    self.groups.last_header_click = Some((n, now));
+                }
             }
+        }
+        response.context_menu(|ui| {
+            let key = self
+                .settings
+                .shortcuts
+                .label(super::shortcuts::Action::RenameGroup);
+            if ui
+                .add(egui::Button::new("重命名分组").shortcut_text(key))
+                .clicked()
+            {
+                ui.close_menu();
+                self.rename_group(ctx, n);
+            }
+        });
+    }
+
+    pub(super) fn rename_group(&mut self, ctx: &egui::Context, header: usize) {
+        let Some(title) = self
+            .book
+            .rows
+            .get(header)
+            .and_then(|row| separator_title(&row.source))
+        else {
+            return;
+        };
+        self.groups.last_header_click = None;
+        if self.book.locks.contains(&header) {
+            self.set_status("分隔行已锁定，请先解锁再重命名");
+            self.focus_editor = true;
         } else {
-            if let Some((row, _)) = previous {
-                self.toggle_group(ctx, row);
-            }
-            self.groups.pending = Some((n, now + delay));
+            self.groups.rename = Some(Rename {
+                header,
+                draft: title.to_owned(),
+                select_all: true,
+                composing: false,
+            });
+            self.focus_editor = false;
+            self.candidates.clear();
         }
         ctx.request_repaint();
     }
 
     pub(super) fn group_window(&mut self, ctx: &egui::Context) {
-        if let Some((n, until)) = self.groups.pending {
-            let wait = until - ctx.input(|i| i.time);
-            if wait > 0. {
-                ctx.request_repaint_after(Duration::from_secs_f64(wait));
-            } else {
-                self.groups.pending = None;
-                self.toggle_group(ctx, n);
-            }
+        if let Some((_, time)) = self.groups.last_header_click
+            && ctx.input(|i| i.time != time && i.pointer.any_click())
+        {
+            self.groups.last_header_click = None;
         }
         let Some(mut edit) = self.groups.rename.take() else {
             return;
@@ -319,14 +353,14 @@ impl NotebookApp {
         if cancel || (!ime && dialog.should_close()) {
             self.focus_editor = true;
         } else if let Some(line) = save {
-            self.rename_group(ctx, edit.header, &line);
+            self.save_group_name(ctx, edit.header, &line);
             self.focus_editor = true;
         } else {
             self.groups.rename = Some(edit);
         }
     }
 
-    fn rename_group(&mut self, ctx: &egui::Context, header: usize, line: &str) {
+    fn save_group_name(&mut self, ctx: &egui::Context, header: usize, line: &str) {
         if self.book.locks.contains(&header) {
             self.set_status("分隔行已锁定，请先解锁再重命名");
             return;
@@ -448,7 +482,7 @@ mod tests {
         assert_eq!(app.caret, app.book.range(1).end);
         let name = group_line("  月账 [一]  ").unwrap();
         assert_eq!(name, "--- [月账 [一]]");
-        app.rename_group(&ctx, 1, &name);
+        app.save_group_name(&ctx, 1, &name);
         assert_eq!(app.document, "前\n--- [月账 [一]]\n1\n2");
         assert!(app.groups.hidden(3));
         let state = egui::TextEdit::load_state(&ctx, editor_id()).unwrap();
@@ -457,10 +491,12 @@ mod tests {
         assert_eq!(undo.undo(&current).unwrap().1, "前\n---\n1\n2");
         let clear = group_line("　").unwrap();
         app.book.locks.insert(1);
-        app.rename_group(&ctx, 1, &clear);
+        app.rename_group(&ctx, 1);
+        assert!(app.groups.rename.is_none());
+        app.save_group_name(&ctx, 1, &clear);
         assert_eq!(app.book.rows[1].source, name);
         app.book.locks.clear();
-        app.rename_group(&ctx, 1, &clear);
+        app.save_group_name(&ctx, 1, &clear);
         assert_eq!(app.document, "前\n---\n1\n2");
         assert!(app.groups.hidden(3));
         assert!(group_line("A] + [B").is_none());
