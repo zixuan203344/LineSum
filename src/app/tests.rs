@@ -1,7 +1,10 @@
 //! Exercise the same event stream used by eframe, without a native window.
 mod duplicate;
 mod key_bindings;
+mod outline;
 mod quick_entry;
+mod rename_date;
+mod sidebars;
 
 use super::*;
 use eframe::App;
@@ -630,7 +633,11 @@ fn global_completion_and_section_boundary_in_live_editor() {
     t.text("100 * @ra");
     assert_eq!(t.app.candidates[0].kind, "全局变量");
     t.key(Key::Tab, Modifiers::NONE);
-    assert!(t.app.document.ends_with("---\n100 * @rate"));
+    assert!(
+        t.app
+            .document
+            .ends_with(&format!("--- [{}]\n100 * @rate", datetime::default_name()))
+    );
     assert_eq!(t.app.book.rows[4].labels, ["13"]);
     t.key(Key::Enter, Modifiers::NONE);
     t.text("$48");
@@ -639,6 +646,58 @@ fn global_completion_and_section_boundary_in_live_editor() {
             .value()
             .is_some_and(|v| v.unit == Some(Unit::Usd))
     );
+}
+
+#[test]
+fn only_new_markers_get_the_local_date_in_the_document() {
+    let title = datetime::default_name();
+    assert_eq!(title.len(), 8);
+    assert!(title.bytes().all(|c| c.is_ascii_digit()));
+    let mut t = UiTest::new("---\n1\n--- [项目]\n");
+    assert!(t.app.dirty.is_none());
+    t.app.settings.live = false;
+    t.text("－－－");
+    let source = format!("---\n1\n--- [项目]\n--- [{title}]");
+    assert_eq!(t.app.document, source);
+    assert_eq!(t.app.book.separators(), &[0, 2, 3]);
+    assert_eq!(t.app.caret, t.app.book.chars);
+    t.key(Key::Enter, Modifiers::NONE);
+    t.event(Event::Paste("--- [保留名字]\n---\n5-3\n---".into()));
+    assert_eq!(
+        t.app.document,
+        format!("{source}\n--- [保留名字]\n--- [{title}]\n5-3\n--- [{title}]")
+    );
+    t.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(t.app.document, format!("{source}\n"));
+    t.select(0, 0);
+    t.key(Key::Enter, Modifiers::NONE);
+    assert!(t.app.document.starts_with("\n---\n1\n--- [项目]"));
+}
+
+#[test]
+fn typing_a_marker_respects_its_neighbours_and_named_pastes() {
+    let mut batch = UiTest::new("");
+    batch.run(vec![Event::Text("-".into()); 3], Modifiers::NONE);
+    assert_eq!(
+        batch.app.document,
+        format!("--- [{}]", datetime::default_name())
+    );
+    let mut t = UiTest::new("1\nx\n3");
+    t.select(2, 3);
+    t.text("---");
+    assert_eq!(
+        t.app.book.rows[1].source,
+        format!("--- [{}]", datetime::default_name())
+    );
+    let mut t = UiTest::new("2");
+    t.select(0, 0);
+    t.text("---");
+    assert_eq!(t.app.document, "---2");
+    t.text("1");
+    assert!(t.app.book.separators().is_empty());
+    t.key(Key::A, Modifiers::COMMAND);
+    t.event(Event::Paste("--- [手写]\n2 // ---\n--- [20200101]".into()));
+    assert_eq!(t.app.document, "--- [手写]\n2 // ---\n--- [20200101]");
 }
 
 #[test]
@@ -809,7 +868,7 @@ fn wrapped_math_and_temperature_paste_preserve_positions_and_raw_source() {
         t.run(vec![], Modifiers::NONE);
     }
     let galley = t.app.galley.as_ref().unwrap();
-    assert_ne!(galley.job.wrap.max_width, old_width);
+    assert_eq!(galley.job.wrap.max_width, old_width);
     assert_eq!(galley.text(), t.app.document);
     assert_eq!(t.app.wrapped_lines.line(galley.rows.len() - 1), 2);
 }

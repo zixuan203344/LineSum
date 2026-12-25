@@ -2,6 +2,84 @@ use super::*;
 use Command::*;
 use egui::ImeEvent;
 
+// A busy frame may deliver several minus keystrokes before TextEdit has
+// applied any of them. Only join a pure run of dashes, never navigation,
+// IME, paste, or arithmetic with other input.
+fn join_marker_events(events: &mut Vec<Event>) {
+    let mut count = 0;
+    for event in events.iter() {
+        match event {
+            Event::Text(s) if matches!(s.as_str(), "-" | "－") => count += 1,
+            Event::Key {
+                key: Key::Minus, ..
+            }
+            | Event::Key { pressed: false, .. } => (),
+            _ => return,
+        }
+    }
+    if (2..=3).contains(&count) {
+        events.retain_mut(|event| {
+            if let Event::Text(s) = event {
+                if count == 0 {
+                    return false;
+                }
+                *s = "-".repeat(count);
+                count = 0;
+            }
+            true
+        });
+    }
+}
+
+// Transform only an insertion, never the whole notebook. In particular,
+// opening a file, clearing a title or undoing a rename keeps an unnamed
+// separator unnamed. The date is part of the same undo step as the marker.
+fn name_new_groups(text: &mut String, book: &Notebook, selection: Range<usize>) {
+    if !text.contains(['-', '－']) {
+        return;
+    }
+    let first = &book.rows[book.index(selection.start)];
+    let last = &book.rows[book.index(selection.end)];
+    let left = &first.source[..editor::byte_at(&first.source, selection.start - first.start)];
+    let right = &last.source[editor::byte_at(&last.source, selection.end - last.start)..];
+    let mut named = String::new();
+    let mut date = None;
+    let mut copied = 0;
+    let mut pos = 0;
+    for piece in text.split_inclusive('\n') {
+        let prefix = if pos == 0 { left.trim_start() } else { "" };
+        pos += piece.len();
+        let body = piece.trim_end();
+        if body.is_empty() || (!piece.ends_with('\n') && !right.trim().is_empty()) {
+            continue;
+        }
+        let rest = if prefix.is_empty() {
+            body.trim_start()
+        } else {
+            body
+        };
+        if ["---", "－－－"]
+            .iter()
+            .any(|marker| marker.strip_prefix(prefix) == Some(rest))
+        {
+            let date = date.get_or_insert_with(datetime::default_name);
+            if date.is_empty() {
+                return;
+            }
+            let at = pos - piece.len() + body.len();
+            named.push_str(&text[copied..at]);
+            named.push_str(" [");
+            named.push_str(date);
+            named.push(']');
+            copied = at;
+        }
+    }
+    if copied > 0 {
+        named.push_str(&text[copied..]);
+        *text = named;
+    }
+}
+
 impl NotebookApp {
     /// Start typing at the end without submitting, formatting or carrying the
     /// expression that happened to be active when the window was hidden.
@@ -124,6 +202,7 @@ impl NotebookApp {
                         }
                         if !editor::in_note(left) {
                             *s = editor::normalize(s);
+                            name_new_groups(s, &self.book, self.selection.clone());
                             if s == "[" {
                                 s.push(']');
                                 self.ime_caret = Some(self.selection.start + 1);
@@ -219,6 +298,9 @@ impl NotebookApp {
         let mut remove_pair = false;
         let mut remove_marker = false;
         ctx.input_mut(|i| {
+            if !note && i.events.len() > 1 && matches!(left.trim_start(), "" | "-") {
+                join_marker_events(&mut i.events);
+            }
             i.events.retain_mut(|event| {
                 match event {
                     Event::Copy if self.selection.is_empty() => {
@@ -230,6 +312,7 @@ impl NotebookApp {
                         if self.settings.smart_paste && !note {
                             *s = editor::paste(s, self.book.names(index));
                         }
+                        name_new_groups(s, &self.book, self.selection.clone());
                     }
                     Event::Key {
                         key: Key::Backspace,
@@ -278,6 +361,7 @@ impl NotebookApp {
                                 }
                                 *s = editor::operator_input(left, c, self.settings.spacing);
                             }
+                            name_new_groups(s, &self.book, self.selection.clone());
                         }
                     }
                     _ => (),

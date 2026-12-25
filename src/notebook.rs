@@ -98,6 +98,11 @@ pub struct Notebook {
 }
 
 impl Notebook {
+    /// Sorted row indices, already updated on every edit even in manual mode.
+    pub(crate) fn separators(&self) -> &[usize] {
+        &self.separators
+    }
+
     /// Changes only when evaluation updates or invalidates cached display marks.
     pub(crate) fn grouping_revision(&self) -> u64 {
         self.grouping_revision

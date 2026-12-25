@@ -103,7 +103,7 @@ pub fn show_title_bar(
 ) -> (f32, Option<egui::ViewportCommand>) {
     const BUTTON_WIDTH: f32 = 46.0;
     const TITLE_HEIGHT: f32 = 36.0;
-    const APP_CONTROLS_WIDTH: f32 = 310.0;
+    const APP_CONTROLS_WIDTH: f32 = 360.0;
 
     let maximized = fills_screen(ctx);
     let mut action = None;
@@ -141,7 +141,7 @@ pub fn show_title_bar(
             let controls_width = BUTTON_WIDTH * 3.0;
             let window_controls_left = title_rect.right() - controls_width;
             let app_controls_left =
-                (window_controls_left - APP_CONTROLS_WIDTH).max(title_rect.left() + 105.0);
+                (window_controls_left - APP_CONTROLS_WIDTH).max(title_rect.left() + 84.0);
             let files_rect = egui::Rect::from_min_max(
                 title_rect.min,
                 egui::pos2(title_rect.left() + 35., title_rect.bottom()),
@@ -233,9 +233,10 @@ pub fn show_title_bar(
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
                 |ui| {
                     // Leave the brand and draggable strip clear at the 560 pt
-                    // minimum content width, even with all five text buttons.
-                    ui.spacing_mut().item_spacing.x = 4.;
-                    ui.spacing_mut().button_padding.x = 6.;
+                    // minimum content width, even with all six text buttons.
+                    let compact = app_controls_rect.width() < APP_CONTROLS_WIDTH - 1.;
+                    ui.spacing_mut().item_spacing.x = if compact { 2. } else { 4. };
+                    ui.spacing_mut().button_padding.x = if compact { 3. } else { 6. };
 
                     if ui
                         .toggle_value(&mut app.settings.pin, "置顶")
@@ -264,6 +265,18 @@ pub fn show_title_bar(
                         .clicked()
                     {
                         app.pending = Some(Command::Import);
+                    }
+                    let outline = app.settings.show_outline;
+                    if ui
+                        .add(egui::Button::new("大纲").selected(outline))
+                        .on_hover_text(if outline {
+                            "收起分组大纲"
+                        } else {
+                            "显示当前文档的分组大纲"
+                        })
+                        .clicked()
+                    {
+                        app.toggle_outline(ctx);
                     }
                     let shown = app.files_shown();
                     if ui

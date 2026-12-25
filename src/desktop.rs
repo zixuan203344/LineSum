@@ -228,6 +228,28 @@ mod windows {
     }
 
     impl Desktop {
+        // The borderless viewport's logical origin is not necessarily on
+        // the primary display (a monitor can have a negative x coordinate).
+        pub(crate) fn work_area_x(&self, scale: f32) -> Option<(f32, f32)> {
+            let hwnd = self.window?.get() as HWND;
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            // SAFETY: the live root HWND is used only to query its monitor;
+            // the OS writes into this caller-owned MONITORINFO.
+            unsafe {
+                let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+                if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+                    return None;
+                }
+            }
+            Some((
+                info.rcWork.left as f32 / scale,
+                info.rcWork.right as f32 / scale,
+            ))
+        }
+
         pub(crate) fn take_tray_action(&self) -> Option<TrayAction> {
             tray::take(self.window?.get() as HWND)
         }

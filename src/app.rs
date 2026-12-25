@@ -20,13 +20,16 @@ use std::{
 };
 
 mod actions;
+mod datetime;
 mod duplicate;
 mod files;
 mod grouping;
 mod groups;
+mod outline;
 mod panels;
 mod search;
 pub(crate) mod shortcuts;
+mod sidebars;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -52,6 +55,7 @@ pub(crate) struct Settings {
     smart_paste: bool,
     autocomplete: bool,
     history_open: bool,
+    pub(crate) show_outline: bool,
     pub(crate) pin: bool,
     close_minimizes: bool,
     silent_start: bool,
@@ -77,6 +81,7 @@ impl Default for Settings {
             smart_paste: true,
             autocomplete: true,
             history_open: false,
+            show_outline: false,
             pin: false,
             close_minimizes: false,
             silent_start: false,
@@ -134,6 +139,7 @@ pub struct NotebookApp {
     document: String,
     document_path: PathBuf,
     files: files::Library,
+    sidebars: sidebars::SidebarLayout,
     book: Notebook,
     dirty: Option<Instant>,
     status: Option<(String, Instant)>,
@@ -198,6 +204,7 @@ impl NotebookApp {
             selection: caret..caret,
             document_path: portable_document_path(),
             files: Default::default(),
+            sidebars: Default::default(),
             dirty: None,
             status: None,
             constant_alert: None,
@@ -551,7 +558,11 @@ impl eframe::App for NotebookApp {
         if self.settings.history_open {
             self.history_panel(ctx);
         }
+        let before = ctx.available_rect().width();
         self.files_panel(ctx);
+        self.outline_panel(ctx);
+        let occupied = before - ctx.available_rect().width();
+        let overflow = self.sidebars.reserve(ctx, &self.desktop, occupied);
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -566,7 +577,23 @@ impl eframe::App for NotebookApp {
                     .stroke(egui::Stroke::new(1_f32, theme.border))
                     .corner_radius(7.)
                     .inner_margin(egui::Margin::same(7))
-                    .show(ui, |ui| self.notebook(ui));
+                    .show(ui, |ui| {
+                        // Keep the same parent UI (and vertical scroll ID) when
+                        // panels open, close, or the OS finishes resizing.
+                        let width = ui.available_width() + overflow;
+                        let mut scroll = egui::ScrollArea::horizontal()
+                            .id_salt("notebook-width-overflow")
+                            .auto_shrink([false, false]);
+                        if overflow <= 1. {
+                            scroll = scroll.horizontal_scroll_offset(0.).scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                            );
+                        }
+                        scroll.show(ui, |ui| {
+                            ui.set_width(width);
+                            self.notebook(ui);
+                        });
+                    });
             });
         paint_title_bar_separator(ctx, bottom, body);
         self.windows(ctx);

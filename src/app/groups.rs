@@ -125,7 +125,7 @@ impl Groups {
 }
 
 impl NotebookApp {
-    fn toggle_group(&mut self, ctx: &egui::Context, header: usize) {
+    pub(super) fn toggle_group(&mut self, ctx: &egui::Context, header: usize) {
         self.groups.toggle(&self.book, header);
         if self.groups.hidden(self.row()) {
             self.set_cursor(ctx, self.book.range(header).end);
@@ -299,7 +299,7 @@ impl NotebookApp {
             }
         });
         let dialog = egui::Modal::new(egui::Id::new("rename-group")).show(ctx, |ui| {
-            ui.set_width(310.);
+            ui.set_width(360.);
             ui.heading("重命名分组");
             ui.add_space(5.);
             let mut field = egui::TextEdit::singleline(&mut edit.draft)
@@ -315,7 +315,7 @@ impl NotebookApp {
                     CCursor::new(0),
                     CCursor::new(edit.draft.chars().count()),
                 )));
-                field.state.store(ctx, field.response.id);
+                field.state.clone().store(ctx, field.response.id);
             }
             let line = group_line(&edit.draft);
             if line.is_some() {
@@ -328,19 +328,51 @@ impl NotebookApp {
             }
             ui.add_space(5.);
             ui.horizontal(|ui| {
-                if ui
-                    .add_enabled(!edit.draft.is_empty(), egui::Button::new("清除"))
-                    .clicked()
-                {
-                    edit.draft.clear();
+                let clear = ui
+                    .add_enabled(!ime && !edit.draft.is_empty(), egui::Button::new("清除"))
+                    .clicked();
+                let date = ui.add_enabled(!ime, egui::Button::new("日期")).clicked();
+                let time = ui.add_enabled(!ime, egui::Button::new("时间")).clicked();
+                let stamp = if date {
+                    datetime::date()
+                } else if time {
+                    datetime::time()
+                } else {
+                    None
+                };
+                if clear || stamp.is_some() {
+                    // Clicking a button can blur the field. Its stored cursor
+                    // still contains the selection, in Unicode character units.
+                    let caret = if let Some(stamp) = stamp {
+                        let range = field.state.cursor.char_range().map_or_else(
+                            || {
+                                let end = edit.draft.chars().count();
+                                end..end
+                            },
+                            |range| {
+                                let [a, b] = range.sorted();
+                                a.index..b.index
+                            },
+                        );
+                        editor::replace(&mut edit.draft, range, &stamp)
+                    } else {
+                        edit.draft.clear();
+                        0
+                    };
+                    field
+                        .state
+                        .cursor
+                        .set_char_range(Some(CCursorRange::one(CCursor::new(caret))));
+                    field.state.store(ctx, field.response.id);
                     field.response.request_focus();
+                    ctx.request_repaint();
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let enter = !ime
                         && field.response.has_focus()
                         && ui.input(|i| i.key_pressed(Key::Enter));
                     if ui
-                        .add_enabled(line.is_some(), egui::Button::new("保存"))
+                        .add_enabled(!ime && line.is_some(), egui::Button::new("保存"))
                         .clicked()
                         || enter
                     {

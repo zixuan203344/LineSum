@@ -6,13 +6,15 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.4 for Windows x64
+## Download LineSum v0.1.5 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.4/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.4/LineSum-v0.1.4-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.4)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum-v0.1.5-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.5)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
 
-**New in v0.1.4:** Press `Ctrl+D` to duplicate the current line, double-click a divider to fold or expand a section, and press `F2` on a divider to rename it. Manage individual shortcuts in **设置 → 常规 → 快捷键**.
+**New in v0.1.5:** Open **大纲** (Outline) on the title bar to jump between sections. New sections default to the local date, and the rename dialog lets you insert the date or time anywhere in the title.
+
+Press `Ctrl+D` to duplicate the current line, double-click a divider to fold or expand a section, and press `F2` on a divider to rename it. Manage individual shortcuts in **设置 → 常规 → 快捷键**.
 
 Toggle **设置 → 输入与计算 → 自动格式 → 显示千分位** to show or hide thousands separators in successfully calculated expressions. The display updates immediately, without changing the results or the text you copy and save.
 
@@ -78,7 +80,11 @@ Click DEG/RAD in the toolbar to change the trigonometric angle mode. The adjacen
 
 ## Sections and display
 
-Type `---` on its own line to start a section. A single click focuses the divider. Double-click to fold or expand its section without affecting calculations. To rename it, click the divider and press `F2`, or right-click and choose **重命名**. The title is saved as `--- [Name]`. Local names (`rate`) and previous-result shortcuts reset at each divider. Globals keep the `@` prefix in both definitions and references: `@rate = 0.13`, then `100 * @rate` in a later section.
+Type `---` on its own line to start a section. The default title is the local date in `yyyyMMdd` format, for example `--- [20261224]`. Opening an older document leaves unnamed sections unchanged.
+
+Click a divider to focus it. Double-click to fold or expand the section without affecting calculations. To rename it, press `F2` on the divider or right-click and choose **重命名分组**. In the rename dialog, **日期** (date, `yyyy年MM月dd日`) and **时间** (time, `HH时mm分ss秒`) appear to the right of **清除** (Clear). They insert the local date or time at the caret or replace the selected text.
+
+Local names (`rate`) and previous-result shortcuts reset at each divider. Globals keep the `@` prefix in both definitions and references: `@rate = 0.13`, then `100 * @rate` in a later section.
 
 **Demo:** Change the tax rate to update totals across sections, type pinyin to complete a Chinese unit name, and use `转` to see compatible conversions.
 
@@ -148,7 +154,11 @@ Settings are immediately to the left of the pin toggle in the title bar. Each th
 
 New installations save to `LineSum.txt` beside the executable. If it is absent, an existing `facit.txt` is used in place without renaming or copying it. In **文件与保存**, type an absolute `.txt` path or browse for a file or an existing folder. Confirm with **确定** to validate and switch to the new copy. A folder keeps the current filename. Use **列表** on the title bar to toggle the file list. LineSum remembers the last active file. Back up your `.txt` files when upgrading; settings, file list, caret positions, locks and history are stored separately in the local user profile.
 
-Press `Ctrl+Shift+F` to toggle the sidebar. Create a file, add multiple `.txt` files or add a folder’s top-level text files. Click to select; double-click to open and edit **that file**. Right-click or use **…** to rename it, copy its path, or archive and restore it. Archiving only changes its list category. Removing an entry keeps the file on disk; moving it to the Windows Recycle Bin is a separate action for local fixed drives.
+Press `Ctrl+Shift+F` to toggle the file list. Create a file, add multiple `.txt` files or add a folder’s top-level text files. Click to select; double-click to open and edit **that file**. Right-click or use **…** to rename it, copy its path, or archive and restore it. Archiving only changes its list category. Removing an entry keeps the file on disk; moving it to the Windows Recycle Bin is a separate action for local fixed drives.
+
+Click **大纲** (Outline) to the right of **列表** to browse the current document’s sections. Click a title to jump to its divider, double-click to fold or expand the section, or right-click to rename it. The two sidebars toggle independently. When both are open, the file list sits to the left of the outline.
+
+The window widens when you open a sidebar and returns to its previous width when you close it. If the window is maximized or the workspace is too narrow, the editor and results retain their width and you can scroll horizontally.
 
 **Import** replaces the current document’s text without switching files. Unlock protected rows first; `Ctrl+Z` undoes the import. **Export** writes a snapshot without changing the autosave path.
 

@@ -164,7 +164,7 @@ pub(super) fn input_help(ui: &mut Ui, page: HelpPage, keys: &Bindings) {
                 &[
                     (
                         "分隔行  ---",
-                        &format!("单独一行输入 ---。单击仅定位，双击折叠或展开，{rename}重命名。"),
+                        &format!("输入 --- 以当天日期建组。双击折叠或展开，{rename}重命名。"),
                     ),
                     (
                         "局部  ·  @全局",

@@ -1,6 +1,6 @@
 [package]
 name = "linesum"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "行算 · A native line-by-line calculation notebook"
 license = "MIT"
@@ -28,6 +28,9 @@ num-traits = "0.2"
 regex = "1"
 ttf-parser = "0.25"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
     "Win32_Storage_FileSystem",
@@ -42,6 +45,7 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Networking_WinHttp",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
