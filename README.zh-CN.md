@@ -2,11 +2,13 @@
 
 [返回首页](README.md) · [English](README.en.md)
 
-## 下载与运行 · v0.1.5（Windows x64）
+## 下载与运行 · v0.1.6（Windows x64）
 
-**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum-v0.1.5-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.5)
+**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum-v0.1.6-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.6)
 
 单文件版下载后直接运行；ZIP 版请先解压，再运行 `LineSum.exe`。建议将程序放在有写入权限的文件夹，方便在程序旁自动保存。更新前请备份已有的计算文档。
+
+**v0.1.6 修复**：快速输入数字或 `---` 后立即回车不再错行。文件列表和大纲中连续点击不同条目不再误触双击。变量名含「转」或「换」时也支持直接换算，例如定义 `周转资金=3万元` 后输入 `周转资金转元`。
 
 自行编译时，用 Windows MSVC 工具链执行 `cargo build --release --locked`，运行 `target/release/LineSum.exe`。
 
@@ -14,7 +16,7 @@
 
 - **再次双击**：同一 Windows 登录会话只运行一个实例。窗口在后台、任务栏或系统托盘时，再次双击会恢复并前置原窗口，不改动当前文档和编辑位置。
 - **快捷输入**：在「设置 → 常规 → 快捷键」启用 `F8`，从其他程序按一次即可在文档底部开始输入。末行已有内容或被锁定时自动新建一行；已有可用空行时直接复用。窗口在前台时再按同一快捷键即可收起。最小化到任务栏还是托盘由「启动与窗口」控制。
-- **自动补全**：候选框按光标上下的可用空间显示，最多同时展示 10 个完整候选。可用方向键或滚轮查看其余候选。
+- **自动补全**：候选框按光标上下的可用空间显示，最多同时展示 10 个完整候选。可用方向键或滚轮查看其余候选。按 `Esc` 关闭候选框后可直接继续输入。
 
 ## 先试这几行
 
@@ -99,7 +101,7 @@ Windows 下，程序运行期间图标常驻系统托盘。单击图标可恢复
 ## 查找与替换
 
 - `Ctrl+F` 打开右上角查找框。可分别选择「输入区」「结果区」或同时查找，支持区分大小写和逐行正则。匹配自动高亮；`Enter` 下一处、`Shift+Enter` 上一处、`Esc` 关闭。定位时会展开命中行所在的分组。
-- 先选中文字再按 `Ctrl+F`，可勾选「仅选区」。输入区限定选中的字符，结果区限定选中的行。
+- 先选中文字再按 `Ctrl+F`，可勾选「仅选区」。输入区限定选中的字符，结果区限定选中的行。手动编辑使原选区失效时，请重新选中文字后按 `Ctrl+F`，或取消「仅选区」。重新开启实时计算后，结果区匹配项会随计算结果刷新。
 - 「替换当前」和「全部替换」只修改未锁定的输入，结果由算式计算得出。留空替换内容可删除匹配；正则替换支持 `$1` 等捕获组，`$$` 表示美元符号。批量替换后一次 `Ctrl+Z` 可撤销。
 
 ## 双栏定位与外观

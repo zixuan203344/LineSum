@@ -120,8 +120,8 @@ mod windows {
                 Controls::WM_MOUSELEAVE,
                 Input::KeyboardAndMouse::{
                     MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, MOD_SHIFT, MOD_WIN, RegisterHotKey,
-                    UnregisterHotKey, VK_0, VK_9, VK_A, VK_F1, VK_F24, VK_NUMPAD0, VK_NUMPAD9,
-                    VK_SPACE, VK_Z,
+                    UnregisterHotKey, VK_0, VK_9, VK_A, VK_C, VK_F1, VK_F4, VK_F24, VK_NUMPAD0,
+                    VK_NUMPAD9, VK_SPACE, VK_V, VK_X, VK_Y, VK_Z,
                 },
                 Shell::{
                     DefSubclassProc, GetWindowSubclass, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD,
@@ -211,6 +211,17 @@ mod windows {
             }
             if !(self.ctrl || self.alt || self.win || (VK_F1..=VK_F24).contains(&self.key)) {
                 return Err("非功能键请搭配 Ctrl、Alt 或 Win，避免影响正常打字。");
+            }
+            // RegisterHotKey takes precedence even when another app has focus.
+            // Never capture basic editing keys, even if rebound in LineSum.
+            if (self.alt && self.key == VK_F4)
+                || (self.ctrl
+                    && !self.alt
+                    && !self.win
+                    && (self.key == VK_V
+                        || !self.shift && matches!(self.key, VK_A | VK_C | VK_X | VK_Y | VK_Z)))
+            {
+                return Err("该组合为系统编辑或关闭快捷键，请选择其他全局热键。");
             }
             let mut modifiers = MOD_NOREPEAT;
             for (enabled, mask) in [
@@ -895,6 +906,28 @@ mod windows {
             assert!(strip(window, work, 0).is_none());
             window.bottom = 1040;
             assert_eq!(strip(window, work, 0).unwrap().top, 974);
+        }
+
+        #[test]
+        fn global_hotkey_leaves_system_edit_and_close_keys_available() {
+            let mut s = DesktopSettings {
+                ctrl: true,
+                ..Default::default()
+            };
+            for key in [VK_A, VK_C, VK_X, VK_V, VK_Y, VK_Z] {
+                s.key = key;
+                assert!(s.modifiers().is_err());
+            }
+            s.key = VK_V;
+            s.shift = true;
+            assert!(s.modifiers().is_err());
+            s.ctrl = false;
+            s.shift = false;
+            s.alt = true;
+            s.key = VK_F4;
+            assert!(s.modifiers().is_err());
+            s.key = VK_F1;
+            assert!(s.modifiers().is_ok());
         }
 
         #[test]

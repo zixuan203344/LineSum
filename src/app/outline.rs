@@ -7,8 +7,7 @@ use egui::{Align2, FontId, Id, Rect, RichText, Sense, Ui, pos2, vec2};
 const ROW_HEIGHT: f32 = 29.;
 
 enum Action {
-    Jump(usize),
-    Fold(usize),
+    Jump(usize, Id),
     Rename(usize),
     Hide,
 }
@@ -36,7 +35,7 @@ impl NotebookApp {
 
         let Some(action) = panel.inner else { return };
         let row = match action {
-            Action::Jump(n) | Action::Fold(n) | Action::Rename(n) => n,
+            Action::Jump(n, _) | Action::Rename(n) => n,
             Action::Hide => {
                 self.toggle_outline(ctx);
                 return;
@@ -46,7 +45,9 @@ impl NotebookApp {
         self.hover = None;
         self.set_cursor(ctx, self.book.range(row).end);
         match action {
-            Action::Fold(n) => self.toggle_group(ctx, n),
+            Action::Jump(n, id) if self.groups.header_click.is_pair(ctx, id) => {
+                self.toggle_group(ctx, n)
+            }
             Action::Rename(n) => self.rename_group(ctx, n),
             _ => {}
         }
@@ -104,7 +105,9 @@ impl NotebookApp {
             d.insert_temp(active_id, (rows_id, active));
             true
         });
-        if changed && let Some(index) = active {
+        if changed {
+            // A caret above the first header belongs at the top too.
+            let index = active.unwrap_or(0);
             let offset =
                 egui::scroll_area::State::load(ui.ctx(), ui.make_persistent_id(Id::new(rows_id)))
                     .map_or(0., |s| s.offset.y);
@@ -122,10 +125,11 @@ impl NotebookApp {
                 let selected = active == Some(index);
                 let folded = self.groups.hidden(n + 1);
                 let response = outline_row(ui, rows_id.with(n), n, title, selected, folded);
-                if response.double_clicked() && selected {
-                    action = Some(Action::Fold(n));
-                } else if response.clicked() {
-                    action = Some(Action::Jump(n));
+                if response.clicked() {
+                    // A partially visible row must stay under the pointer for
+                    // the second click, not re-center as for a keyboard jump.
+                    ui.data_mut(|d| d.insert_temp(active_id, (rows_id, Some(index))));
+                    action = Some(Action::Jump(n, response.id));
                 }
                 response.context_menu(|ui| {
                     let key = self

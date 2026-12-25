@@ -1,6 +1,7 @@
 //! Exercise the same event stream used by eframe, without a native window.
 mod duplicate;
 mod key_bindings;
+mod marker_input;
 mod outline;
 mod quick_entry;
 mod rename_date;

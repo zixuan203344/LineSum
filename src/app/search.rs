@@ -13,6 +13,8 @@ const SLICE: Duration = Duration::from_millis(3);
 struct Hit {
     row: usize,
     step: Option<usize>,
+    // Byte bounds of the searched substring, for regex captures in a selection.
+    subject: Range<usize>,
     bytes: Range<usize>,
     chars: Range<usize>,
 }
@@ -90,6 +92,13 @@ impl Search {
         self.open
     }
 
+    pub(super) fn document_changed(&mut self) {
+        // A manual edit can move both ends of the saved selection. Do not
+        // silently replace at the old offsets or widen "仅选区" to all rows.
+        self.selection = None;
+        self.invalidate();
+    }
+
     pub(super) fn invalidate(&mut self) {
         if !self.open {
             return;
@@ -162,7 +171,13 @@ impl Search {
         }
         let pattern = self.compiled.as_ref().unwrap();
         let restrict = self.selection.as_ref().filter(|_| self.selection_only);
+        if self.selection_only && restrict.is_none() {
+            return Err("原选区已变化，请重新选中后打开查找，或取消「仅选区」".into());
+        }
         if let Some(range) = restrict {
+            if range.is_empty() {
+                return Ok(());
+            }
             index = index.max(book.index(range.start));
         }
         let start = Instant::now();
@@ -171,10 +186,23 @@ impl Search {
                 break;
             }
             let mut scan_field = |text: &str, step: Option<usize>| -> Result<(), String> {
+                // Search *within* the selection. Filtering whole-line matches
+                // afterwards misses overlapping or greedy matches at its edges.
+                let (subject, mut offset) = if let (None, Some(r)) = (step, restrict) {
+                    let start = r.start.saturating_sub(row.start);
+                    let end = (r.end - row.start).min(book.range(index).len());
+                    (
+                        editor::byte_at(text, start)..editor::byte_at(text, end),
+                        start,
+                    )
+                } else {
+                    (0..text.len(), 0)
+                };
+                let text = &text[subject.clone()];
                 if self.regex && text.len() > 64 * 1024 {
                     return Err(format!("第 {} 行过长，请关闭正则后查找", index + 1));
                 }
-                let (mut byte, mut offset) = (0, 0);
+                let mut byte = 0;
                 for (match_no, m) in pattern.find_iter(text).enumerate() {
                     // A greedy alternative can repeatedly scan the same suffix.
                     // Do not let a pathological single field bypass the frame budget.
@@ -193,17 +221,11 @@ impl Search {
                     let first = offset + text[byte..m.start()].chars().count();
                     offset = first + m.as_str().chars().count();
                     byte = m.end();
-                    if step.is_none()
-                        && restrict.is_some_and(|r| {
-                            row.start + first < r.start || row.start + offset > r.end
-                        })
-                    {
-                        continue;
-                    }
                     self.hits.push(Hit {
                         row: index,
                         step,
-                        bytes: m.range(),
+                        subject: subject.clone(),
+                        bytes: subject.start + m.start()..subject.start + m.end(),
                         chars: first..offset,
                     });
                 }
@@ -301,11 +323,16 @@ impl Search {
                     {
                         return Err(too_large.into());
                     }
+                    let subject = row
+                        .source
+                        .get(hit.subject.clone())
+                        .ok_or("选区已变化，请重新查找")?;
+                    let local = range.start - hit.subject.start..range.end - hit.subject.start;
                     let caps = self
                         .compiled
                         .as_ref()
-                        .and_then(|re| re.captures_at(&row.source, range.start))
-                        .filter(|c| c.get(0).is_some_and(|m| m.range() == range))
+                        .and_then(|re| re.captures_at(subject, local.start))
+                        .filter(|c| c.get(0).is_some_and(|m| m.range() == local))
                         .ok_or("文档已更新，请重新查找")?;
                     caps.expand(replacement, &mut text);
                 } else {
@@ -500,7 +527,7 @@ impl Search {
                 self.inputs |= !self.results;
                 changed = true;
             }
-            if self.selection.is_some() {
+            if self.selection.is_some() || self.selection_only {
                 changed |= ui
                     .checkbox(&mut self.selection_only, "仅选区")
                     .on_hover_text("限制到打开查找时的选区，结果按选中行查找")
@@ -508,6 +535,22 @@ impl Search {
             }
         });
         let status = self.status(book, keys);
+        // Esc is routed by the configurable close command. A disabled or
+        // remapped key must not silently defocus either text field.
+        ui.memory_mut(|m| {
+            if let Some(id) = m.focused()
+                && (id == query_id() || id == replacement_id())
+            {
+                m.set_focus_lock_filter(
+                    id,
+                    egui::EventFilter {
+                        horizontal_arrows: true,
+                        escape: true,
+                        ..Default::default()
+                    },
+                );
+            }
+        });
         let color = if self.error.is_some() {
             ui.visuals().error_fg_color
         } else {
@@ -573,20 +616,21 @@ impl NotebookApp {
         };
         self.checkpoint(ctx);
         let old_len = self.book.chars;
+        let selection = self.search.selection.clone();
         self.document = edit.text;
         if !self.changed(ctx) {
             self.search.notice = Some("文档已更新，未能替换".into());
             return;
         }
-        if let Some(range) = &mut self.search.selection {
-            if self.search.selection_only {
-                range.end = range
-                    .end
-                    .saturating_add(self.book.chars)
-                    .saturating_sub(old_len);
-            } else {
-                self.search.selection = None;
-            }
+        if self.search.selection_only
+            && let Some(mut range) = selection
+        {
+            // All replacements are contained in the saved selection.
+            range.end = range
+                .end
+                .saturating_add(self.book.chars)
+                .saturating_sub(old_len);
+            self.search.selection = Some(range);
         }
         self.search.invalidate();
         self.search.anchor = edit.tail;
@@ -733,6 +777,73 @@ mod tests {
         assert!(search.replacement_edit(&book, true).is_err());
         search.invalidate();
         assert_eq!(search.highlights(0, Some(0)).count(), 0);
+    }
+
+    #[test]
+    fn selected_matches_start_at_the_boundary_and_keep_unicode_capture_offsets() {
+        let (book, mut search) = setup("😀甲甲甲末", "甲甲");
+        search.selection = Some(2..4);
+        search.selection_only = true;
+        search.replacement = "乙".into();
+        scan(&mut search, &book).unwrap();
+        assert_eq!(search.hits[0].chars, 2..4);
+        assert_eq!(
+            search.replacement_edit(&book, true).unwrap().text,
+            "😀甲乙末"
+        );
+        search.regex = true;
+        search.query = "^(.+)$".into();
+        search.replacement = "【$1】".into();
+        scan(&mut search, &book).unwrap();
+        assert_eq!(
+            search.replacement_edit(&book, true).unwrap().text,
+            "😀甲【甲甲】末"
+        );
+    }
+
+    #[test]
+    fn selection_tracks_replacements_but_never_expands_to_all_after_manual_edit() {
+        let ctx = egui::Context::default();
+        let mut app = NotebookApp::from_document("甲甲甲".into(), Settings::default());
+        app.search.open = true;
+        app.search.results = false;
+        app.search.selection_only = true;
+        app.search.selection = Some(1..2);
+        app.search.query = "甲".into();
+        app.search.replacement = "甲乙".into();
+        scan(&mut app.search, &app.book).unwrap();
+        app.replace_hits(&ctx, true);
+        assert_eq!(app.document, "甲甲乙甲");
+        assert_eq!(app.search.selection, Some(1..3));
+        scan(&mut app.search, &app.book).unwrap();
+        assert_eq!(app.search.hits.len(), 1);
+        app.replace(&ctx, 0..0, "甲");
+        assert!(scan(&mut app.search, &app.book).is_err());
+        assert!(app.search.replacement_edit(&app.book, true).is_err());
+        app.search.selection_only = false;
+        scan(&mut app.search, &app.book).unwrap();
+        assert_eq!(app.search.hits.len(), 4);
+    }
+
+    #[test]
+    fn switching_back_to_live_calculation_refreshes_result_matches() {
+        let ctx = egui::Context::default();
+        let mut app = NotebookApp::from_document("2".into(), Settings::default());
+        app.document_path = PathBuf::new();
+        app.settings.live = false;
+        app.replace(&ctx, 0..1, "30+12");
+        app.search.open = true;
+        app.search.inputs = false;
+        app.search.results = true;
+        app.search.query = "42".into();
+        scan(&mut app.search, &app.book).unwrap();
+        assert!(app.search.hits.is_empty());
+        app.settings.live = true;
+        let _ = ctx.run(Default::default(), |ctx| {
+            eframe::App::update(&mut app, ctx, &mut eframe::Frame::_new_kittest());
+        });
+        assert_eq!(app.search.hits.len(), 1);
+        assert_eq!(app.search.hits[0].step, Some(0));
     }
 
     #[test]

@@ -2,33 +2,81 @@ use super::*;
 use Command::*;
 use egui::ImeEvent;
 
-// A busy frame may deliver several minus keystrokes before TextEdit has
-// applied any of them. Only join a pure run of dashes, never navigation,
-// IME, paste, or arithmetic with other input.
-fn join_marker_events(events: &mut Vec<Event>) {
+// TextEdit has not applied this frame's events yet. Treat adjacent chunks
+// like a single text insertion: in "8/" + "2" + "/" the second slash no
+// longer follows the first one, and in "1" + "---" there is no group.
+// Never combine across Enter, navigation, edits or a clipboard operation.
+fn coalesce_input(events: &mut Vec<Event>) -> bool {
+    let mut first = None;
     let mut count = 0;
-    for event in events.iter() {
+    let mut paste = false;
+    let mut end = events.len();
+    for (n, event) in events.iter().enumerate() {
         match event {
-            Event::Text(s) if matches!(s.as_str(), "-" | "－") => count += 1,
-            Event::Key {
-                key: Key::Minus, ..
+            Event::Text(_) => {
+                first.get_or_insert(n);
+                count += 1;
             }
-            | Event::Key { pressed: false, .. } => (),
-            _ => return,
+            Event::Paste(_) => {
+                paste = true;
+                count += 1;
+            }
+            Event::Key {
+                pressed: true,
+                key: Key::Enter,
+                ..
+            } => {
+                end = n;
+                break;
+            }
+            Event::Cut | Event::Copy | Event::PointerButton { pressed: true, .. } => return false,
+            Event::Key {
+                pressed: true,
+                key,
+                modifiers,
+                ..
+            } if modifiers.command
+                || modifiers.ctrl
+                || matches!(
+                    key,
+                    Key::ArrowUp
+                        | Key::ArrowDown
+                        | Key::ArrowLeft
+                        | Key::ArrowRight
+                        | Key::Backspace
+                        | Key::Delete
+                        | Key::Home
+                        | Key::End
+                        | Key::PageUp
+                        | Key::PageDown
+                        | Key::Tab
+                        | Key::Escape
+                ) =>
+            {
+                return false;
+            }
+            _ => (),
         }
     }
-    if (2..=3).contains(&count) {
-        events.retain_mut(|event| {
-            if let Event::Text(s) = event {
-                if count == 0 {
-                    return false;
-                }
-                *s = "-".repeat(count);
-                count = 0;
-            }
-            true
-        });
+    if count <= 1 {
+        return true;
     }
+    if paste {
+        return false;
+    }
+    let first = first.unwrap();
+    let (head, rest) = events[..end].split_at_mut(first + 1);
+    let Event::Text(text) = &mut head[first] else {
+        unreachable!()
+    };
+    for event in rest {
+        if let Event::Text(chunk) = event {
+            text.push_str(chunk);
+            chunk.clear();
+        }
+    }
+    events.retain(|e| !matches!(e, Event::Text(s) if s.is_empty()));
+    true
 }
 
 // Transform only an insertion, never the whole notebook. In particular,
@@ -58,16 +106,26 @@ fn name_new_groups(text: &mut String, book: &Notebook, selection: Range<usize>) 
         } else {
             body
         };
-        if ["---", "－－－"]
-            .iter()
-            .any(|marker| marker.strip_prefix(prefix) == Some(rest))
+        // Complete a full-width prefix using its original punctuation even
+        // if the inserted keystroke was normalized to an ASCII minus.
+        let marker = if prefix.starts_with('－') || (prefix.is_empty() && rest == "－－－") {
+            "－－－"
+        } else {
+            "---"
+        };
+        if let Some(suffix) = marker.strip_prefix(prefix)
+            && rest
+                .chars()
+                .map(crate::engine::normalize_char)
+                .eq(suffix.chars().map(crate::engine::normalize_char))
         {
             let date = date.get_or_insert_with(datetime::default_name);
             if date.is_empty() {
                 return;
             }
             let at = pos - piece.len() + body.len();
-            named.push_str(&text[copied..at]);
+            named.push_str(&text[copied..at - rest.len()]);
+            named.push_str(suffix);
             named.push_str(" [");
             named.push_str(date);
             named.push(']');
@@ -191,11 +249,8 @@ impl NotebookApp {
                     composing = true;
                     self.ime = matches!(ime,ImeEvent::Preedit(s) if !s.is_empty());
                     if let ImeEvent::Commit(s) = ime {
-                        let row = &self.book.rows[self.row()];
-                        let byte = editor::byte_at(
-                            &row.source,
-                            self.selection.start.saturating_sub(row.start),
-                        );
+                        let row = &self.book.rows[self.book.index(self.selection.start)];
+                        let byte = editor::byte_at(&row.source, self.selection.start - row.start);
                         let (left, right) = row.source.split_at(byte);
                         if crate::inline_math::active(&row.source, byte) {
                             continue;
@@ -254,18 +309,17 @@ impl NotebookApp {
             }
         }
         let mods = ctx.input(|i| i.modifiers);
-        if mods.is_none() && key(Modifiers::NONE, Key::Enter) {
-            self.pending = Some(Commit {
-                shift: false,
-                split: false,
-            });
-            return;
-        }
-
-        let index = self.row();
+        // Replacement context comes from the first selected character, not
+        // the active end (which may be in a comment on another line).
+        let index = self.book.index(self.selection.start);
         let row = &self.book.rows[index];
-        let byte = editor::byte_at(&row.source, self.caret - row.start);
+        let byte = editor::byte_at(&row.source, self.selection.start - row.start);
         let (left, right) = row.source.split_at(byte);
+        let one_input = ctx.input_mut(|i| i.events.len() <= 1 || coalesce_input(&mut i.events));
+        let enter = mods.is_none() && ctx.input(|i| i.key_pressed(Key::Enter));
+        let mut submitted = None;
+        let mut after_enter = false;
+
         // A boundary deletion would silently merge text from a folded group
         // into the header. Reveal the affected line before allowing the edit.
         if self.selection.is_empty() {
@@ -298,10 +352,23 @@ impl NotebookApp {
         let mut remove_pair = false;
         let mut remove_marker = false;
         ctx.input_mut(|i| {
-            if !note && i.events.len() > 1 && matches!(left.trim_start(), "" | "-") {
-                join_marker_events(&mut i.events);
-            }
             i.events.retain_mut(|event| {
+                if enter
+                    && matches!(
+                        event,
+                        Event::Key {
+                            key: Key::Enter,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                {
+                    after_enter = true;
+                    return false;
+                }
+                if after_enter {
+                    return true;
+                }
                 match event {
                     Event::Copy if self.selection.is_empty() => {
                         copy_line = true;
@@ -311,8 +378,12 @@ impl NotebookApp {
                         paste = true;
                         if self.settings.smart_paste && !note {
                             *s = editor::paste(s, self.book.names(index));
+                        } else if s.contains('\r') {
+                            *s = s.replace("\r\n", "\n").replace('\r', "\n");
                         }
-                        name_new_groups(s, &self.book, self.selection.clone());
+                        if one_input {
+                            name_new_groups(s, &self.book, self.selection.clone());
+                        }
                     }
                     Event::Key {
                         key: Key::Backspace,
@@ -338,6 +409,7 @@ impl NotebookApp {
                         let single = s.chars().count() == 1;
                         if single
                             && !formula
+                            && self.selection.is_empty()
                             && matches!(s.as_str(), "]" | "】" | "］")
                             && editor::comment_at(left) == left.len()
                         {
@@ -349,37 +421,56 @@ impl NotebookApp {
                         }
                         if !note {
                             *s = editor::normalize(s);
+                            if single && s == "[" {
+                                pair = true;
+                                return false;
+                            }
                             if single && self.selection.is_empty() {
                                 let c = s.chars().next().unwrap();
-                                if c == '[' {
-                                    pair = true;
-                                    return false;
-                                }
                                 if c == '/' && left.trim_end().ends_with('/') {
                                     second_slash = true;
                                     return false;
                                 }
                                 *s = editor::operator_input(left, c, self.settings.spacing);
                             }
-                            name_new_groups(s, &self.book, self.selection.clone());
+                            if one_input {
+                                name_new_groups(s, &self.book, self.selection.clone());
+                            }
                         }
                     }
                     _ => (),
                 }
+                // Commit runs before TextEdit. Apply a pending insertion on
+                // the submitted line, keeping later keystrokes on the next.
+                if enter
+                    && one_input
+                    && let Event::Text(s) | Event::Paste(s) = event
+                    && !s.is_empty()
+                {
+                    submitted = Some(std::mem::take(s));
+                    return false;
+                }
                 true
             });
         });
-        if paste {
+        if paste || submitted.is_some() || pair && !self.selection.is_empty() {
             self.checkpoint(ctx);
         }
-        if copy_line {
+        if let Some(text) = submitted {
+            let caret = editor::replace(&mut self.document, self.selection.clone(), &text);
+            if !self.changed(ctx) {
+                return;
+            }
+            self.set_cursor(ctx, caret);
+            self.checkpoint(ctx);
+        } else if copy_line {
             ctx.copy_text(row.source.clone());
             self.set_status("已复制整行");
         } else if skip {
             self.set_cursor(ctx, self.caret + 1);
         } else if pair {
-            editor::replace(&mut self.document, self.selection.clone(), "[]");
-            self.finish(ctx, self.caret + 1);
+            let end = editor::replace(&mut self.document, self.selection.clone(), "[]");
+            self.finish(ctx, end - 1);
         } else if remove_pair {
             self.replace(ctx, self.caret - 1..self.caret + 1, "");
         } else if remove_marker {
@@ -387,6 +478,12 @@ impl NotebookApp {
         } else if second_slash {
             let n = left.chars().rev().take_while(|c| c.is_whitespace()).count();
             self.replace(ctx, self.caret - n..self.caret, "/ ");
+        }
+        if enter {
+            self.pending = Some(Commit {
+                shift: false,
+                split: false,
+            });
         }
     }
 
@@ -415,6 +512,10 @@ impl NotebookApp {
                         Ok(text) => {
                             self.checkpoint(ctx);
                             self.document = clean_document(text);
+                            // Locks were checked before opening the picker.
+                            // Imported headers are unrelated to the old folds.
+                            self.groups = Default::default();
+                            self.galley = None;
                             self.finish(ctx, 0);
                             self.book.calculate(p);
                             self.set_status(

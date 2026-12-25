@@ -2,6 +2,25 @@ use super::*;
 use std::collections::BTreeSet;
 
 #[test]
+fn two_duplicate_presses_in_one_frame_keep_both_copies_and_undo_steps() {
+    let mut t = UiTest::new("1+2");
+    let duplicate = Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::COMMAND,
+    };
+    t.run(vec![duplicate; 2], Modifiers::COMMAND);
+    assert_eq!(t.app.document, "1+2\n1+2\n1+2");
+    assert_eq!(t.app.row(), 2);
+    t.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(t.app.document, "1+2\n1+2");
+    t.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(t.app.document, "1+2");
+}
+
+#[test]
 fn duplicate_copies_the_raw_logical_line_and_moves_the_selection_with_it() {
     let line = "[🍎单价] 1200元×3 // 原样保留";
     let source = format!("9\n{line}\n7");

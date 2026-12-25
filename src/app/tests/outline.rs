@@ -71,6 +71,73 @@ fn outline_uses_source_rows_not_names_or_visual_lines() {
 }
 
 #[test]
+fn outline_double_clicks_are_local_to_the_same_view_and_row() {
+    let source = "--- [甲]\n4+5\n--- [乙]\n6+7";
+    let mut t = UiTest::new(source);
+    t.app.toggle_outline(&t.ctx);
+    let a = labels(&mut t, "甲")[0];
+    let b = labels(&mut t, "乙")[0];
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let editor_b = frame
+        .shapes
+        .iter()
+        .find_map(|s| {
+            let egui::Shape::Text(text) = &s.shape else {
+                return None;
+            };
+            let center = text.pos + text.galley.size() / 2.;
+            (center.x > panel(&t, "linesum-outline").right() && text.galley.text() == "乙")
+                .then_some(center)
+        })
+        .unwrap();
+    // Clicking the same title once in each view isn't a double-click.
+    t.click(editor_b);
+    t.click(b);
+    assert_eq!(t.app.row(), 2);
+    assert!(!t.app.groups.has_folds());
+    // A previous click on a different row can't swallow the next pair.
+    t.click(a);
+    assert!(!t.app.groups.has_folds());
+    t.click(a);
+    assert!(t.app.groups.hidden(1));
+    assert!(!t.app.groups.hidden(3));
+    t.click(a);
+    t.click(a);
+    assert!(!t.app.groups.has_folds());
+    assert_eq!(t.app.document, source);
+    assert!(t.app.dirty.is_none());
+}
+
+#[test]
+fn long_locked_headers_keep_one_line_without_widening_the_editor() {
+    let source = format!("1\n--- [{}]\n2\n--- [尾]\n3", "明细ABC".repeat(150));
+    let mut t = UiTest::new(&source);
+    t.app.toggle_outline(&t.ctx);
+    t.app.book.locks.insert(1);
+    for wrap in [false, true] {
+        t.app.settings.wrap_expressions = wrap;
+        // The panel heading also displays the total count of two.
+        let pos = *labels(&mut t, "2").last().unwrap();
+        let galley = t.app.galley.as_ref().unwrap();
+        assert_eq!(galley.text(), source);
+        assert_eq!(galley.rows.len(), 5);
+        assert!(galley.size().x < 100.);
+        assert!((galley.rows[1].rect.height() - galley.rows[0].rect.height()).abs() < 1.);
+        t.click(pos);
+        assert_eq!(t.app.caret, t.app.book.range(1).end);
+        assert!(!t.app.groups.has_folds());
+        t.click(pos);
+        assert!(t.app.groups.hidden(2));
+        assert!(!t.app.groups.hidden(3));
+        t.click(pos);
+        t.click(pos);
+        assert!(!t.app.groups.has_folds());
+        assert!(t.app.book.locks.contains(&1));
+        assert_eq!(t.app.document, source);
+    }
+}
+
+#[test]
 fn outline_renames_the_clicked_header_and_updates_immediately() {
     let mut t = UiTest::new("--- [一]\n7\n--- [二]\n9");
     t.app.toggle_outline(&t.ctx);
@@ -97,7 +164,7 @@ fn outline_renames_the_clicked_header_and_updates_immediately() {
 
 #[test]
 fn outline_renders_only_visible_headers_and_follows_the_caret() {
-    let source = "--- [首组]\n1\n".to_owned() + &"--- [普通]\n2\n".repeat(300) + "--- [末组]\n3";
+    let source = "0\n--- [首组]\n1\n".to_owned() + &"--- [普通]\n2\n".repeat(300) + "--- [末组]\n3";
     let mut t = UiTest::new(&source);
     t.app.toggle_outline(&t.ctx);
     assert_eq!(labels(&mut t, "末组").len(), 1);

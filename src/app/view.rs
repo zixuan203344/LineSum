@@ -219,6 +219,21 @@ impl NotebookApp {
                             .frame(false)
                             .layouter(&mut layout)
                             .show(ui);
+                        // egui normally drops focus on Esc before the app can
+                        // dismiss completion or honor a rebound Close command.
+                        if output.response.has_focus() {
+                            ctx.memory_mut(|m| {
+                                m.set_focus_lock_filter(
+                                    editor_id(),
+                                    egui::EventFilter {
+                                        tab: true,
+                                        horizontal_arrows: true,
+                                        vertical_arrows: true,
+                                        escape: true,
+                                    },
+                                )
+                            });
+                        }
                         if std::mem::take(&mut self.scroll_to_cursor) {
                             let caret = output
                                 .galley

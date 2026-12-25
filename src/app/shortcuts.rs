@@ -261,6 +261,7 @@ impl NotebookApp {
             Scope::Main
         };
         let mut command = None;
+        let mut extra_copies = 0;
         ctx.input_mut(|i| {
             let mut suppress_text = false;
             i.events.retain_mut(|e| {
@@ -317,6 +318,13 @@ impl NotebookApp {
                     Next => *e = pressed(Key::Enter, Modifiers::NONE),
                     Previous => *e = pressed(Key::Enter, Modifiers::SHIFT),
                     _ => {
+                        // Key auto-repeat and two fast presses can share a
+                        // frame. Keep a separate undo step for each copy.
+                        if command == Some(Duplicate) && action == Duplicate {
+                            extra_copies += 1;
+                        } else {
+                            extra_copies = 0;
+                        }
                         command = Some(action);
                         return false;
                     }
@@ -325,6 +333,9 @@ impl NotebookApp {
             });
         });
         let Some(action) = command else { return false };
+        for _ in 0..extra_copies {
+            self.execute(ctx, Command::Duplicate);
+        }
         self.candidates.clear();
         match action {
             Quit => return true,

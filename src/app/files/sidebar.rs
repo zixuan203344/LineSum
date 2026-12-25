@@ -1,5 +1,6 @@
 //! Presentation only: the parent owns file operations, dialogs and persistence.
 use super::{Action, Entry};
+use crate::app::row_click::RowClick;
 use eframe::egui::{self, Color32, Id, Rect, RichText, Sense, Stroke, Ui, pos2, vec2};
 use std::path::{Path, PathBuf};
 
@@ -14,6 +15,8 @@ struct List {
     visible: Vec<usize>,
     selected: Option<(usize, PathBuf)>,
     active: PathBuf,
+    active_index: Option<usize>,
+    click: RowClick,
 }
 
 impl List {
@@ -30,7 +33,8 @@ impl List {
             return None;
         }
 
-        let mut reveal = None;
+        let mut current = None;
+        self.click = RowClick::default();
         let mut selected = None;
         self.visible.clear();
         for (i, entry) in entries
@@ -39,10 +43,7 @@ impl List {
             .filter(|(_, e)| e.archived == archived)
         {
             if entry.path == active {
-                if active_changed || tab_changed {
-                    reveal = Some(self.visible.len());
-                }
-                selected.get_or_insert(i);
+                current = Some(self.visible.len());
             }
             if !active_changed
                 && self
@@ -54,10 +55,25 @@ impl List {
             }
             self.visible.push(i);
         }
+        // A manually typed Windows path can differ in case from the library
+        // entry. Resolve that only on cache misses, never for each painted row.
+        if cfg!(windows) && current.is_none() {
+            current = self
+                .visible
+                .iter()
+                .position(|&i| super::same_path(&entries[i].path, active));
+        }
         self.active = active.to_owned();
-        self.selected = selected.map(|i| (i, entries[i].path.clone()));
+        self.active_index = current.map(|index| self.visible[index]);
+        self.selected = selected
+            .or(self.active_index)
+            .map(|i| (i, entries[i].path.clone()));
         self.source = Some(source);
-        reveal
+        if active_changed || tab_changed {
+            current
+        } else {
+            None
+        }
     }
 }
 
@@ -128,9 +144,10 @@ pub(super) fn show(
                     if row(
                         ui,
                         entry,
-                        entry.path == active,
+                        list.active_index == Some(i),
                         selected,
                         dirty,
+                        &mut list.click,
                         &mut action,
                     ) {
                         list.selected = Some((i, entry.path.clone()));
@@ -146,6 +163,7 @@ pub(super) fn show(
             }
         });
 
+    list.click.finish_frame(ctx);
     if action.is_some() {
         // Actions may mutate membership or reorder entries without reallocating.
         list.source = None;
@@ -281,6 +299,7 @@ fn row(
     active: bool,
     selected: bool,
     dirty: bool,
+    click: &mut RowClick,
     action: &mut Option<Action>,
 ) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
@@ -353,7 +372,7 @@ fn row(
     painter.galley(pos2(x, y - galley.size().y / 2.), galley, ink);
 
     let mut select = file.clicked() || file.secondary_clicked();
-    if file.double_clicked() {
+    if file.clicked() && click.is_pair(ui.ctx(), file.id) {
         *action = Some(Action::Open(entry.path.clone()));
     }
     file.context_menu(|ui| menu(ui, entry, active, action));
@@ -451,6 +470,32 @@ fn menu(ui: &mut Ui, entry: &Entry, active: bool, action: &mut Option<Action>) {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
+    #[test]
+    fn active_file_uses_the_library_path_even_if_typed_in_another_case() {
+        let entries = [
+            Entry {
+                path: r"D:\Notes\old.txt".into(),
+                archived: true,
+                ..Default::default()
+            },
+            Entry {
+                path: r"D:\Notes\账单.txt".into(),
+                ..Default::default()
+            },
+        ];
+        let active = Path::new("d:/notes/账单.TXT");
+        let mut list = List::default();
+        assert_eq!(list.refresh(&entries, active, false), Some(0));
+        assert_eq!(list.active_index, Some(1));
+        assert_eq!(list.selected, Some((1, entries[1].path.clone())));
+        assert_eq!(list.refresh(&entries, active, false), None);
+        assert_eq!(list.active_index, Some(1));
+        assert_eq!(list.refresh(&entries, active, true), None);
+        assert_eq!(list.active_index, None);
+        assert_eq!(list.selected, None);
+    }
+
     #[test]
     fn archived_rows_can_be_selected_then_opened_at_minimum_width() {
         let ctx = egui::Context::default();
@@ -461,6 +506,11 @@ mod tests {
             },
             Entry {
                 path: "other.txt".into(),
+                archived: true,
+                ..Default::default()
+            },
+            Entry {
+                path: "third.txt".into(),
                 archived: true,
                 ..Default::default()
             },
@@ -480,17 +530,19 @@ mod tests {
             (output, action)
         };
         let (frame, _) = render(vec![]);
-        let pos = frame
-            .shapes
-            .iter()
-            .find_map(|shape| match &shape.shape {
-                egui::Shape::Text(t) if t.galley.text() == "other.txt" => {
-                    Some(t.pos + t.galley.size() * 0.5)
-                }
-                _ => None,
-            })
-            .expect("archived file visible");
-        let mut click = || {
+        let find = |name: &str| {
+            frame
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.pos + t.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .expect("archived file visible")
+        };
+        let mut click = |pos| {
             let button = |pressed| egui::Event::PointerButton {
                 pos,
                 pressed,
@@ -500,12 +552,16 @@ mod tests {
             let _ = render(vec![egui::Event::PointerMoved(pos), button(true)]);
             render(vec![button(false)]).1
         };
-        assert!(click().is_none());
+        // Two rapid clicks on different files only change the selection.
+        assert!(click(find("third.txt")).is_none());
+        assert!(click(find("other.txt")).is_none());
         let selected = ctx
             .data(|d| d.get_temp::<List>(Id::new("facit-file-list")))
             .unwrap()
             .selected;
         assert_eq!(selected, Some((1, entries[1].path.clone())));
-        assert!(matches!(click(), Some(Action::Open(path)) if path == entries[1].path));
+        assert!(
+            matches!(click(find("other.txt")), Some(Action::Open(path)) if path == entries[1].path)
+        );
     }
 }

@@ -200,6 +200,9 @@ impl Div for Number {
                 Self::PositiveInfinity | Self::NegativeInfinity,
                 Self::PositiveInfinity | Self::NegativeInfinity,
             ) => Self::NaN,
+            // Only an infinite dividend remains here. Rational zero has no
+            // negative sign, so dividing by it must preserve that infinity.
+            (a, b) if b.is_zero() => a,
             (a, b) if a.sign() * b.sign() > 0 => Self::PositiveInfinity,
             _ => Self::NegativeInfinity,
         }
@@ -852,16 +855,19 @@ pub fn normalize_char(c: char) -> char {
 /// Split compact Chinese conversions only at a plausible unit boundary,
 /// leaving ordinary identifiers like 周转率 intact.
 pub fn split_conversion(word: &str) -> Option<(&str, &str, &str)> {
-    let index = word.find(['转', '换'])?;
-    if math::FUNCTIONS.contains(&word) {
-        return None;
-    }
-    let (left, tail) = word.split_at(index);
-    for &keyword in CONVERSIONS {
-        if let Some(right) = tail.strip_prefix(keyword)
-            && (right.is_empty() || Unit::parse(right).is_some() || Radix::named(right).is_some())
-        {
-            return Some((left, keyword, right));
+    // A variable can itself contain a marker: 周转资金转元, 换算距离转米.
+    // Unit/radix names contain neither marker. Only “转换为” needs the
+    // penultimate one. Avoid reparsing every suffix of a long identifier.
+    for (index, _) in word.rmatch_indices(['转', '换']).take(2) {
+        let (left, tail) = word.split_at(index);
+        for &keyword in CONVERSIONS {
+            if let Some(right) = tail.strip_prefix(keyword)
+                && (right.is_empty()
+                    || Unit::parse(right).is_some()
+                    || Radix::named(right).is_some())
+            {
+                return (!math::FUNCTIONS.contains(&word)).then_some((left, keyword, right));
+            }
         }
     }
     None
@@ -1451,6 +1457,7 @@ fn apply_function(name: &str, mut value: Value) -> Result<Value, String> {
 }
 
 const MAX_EXPONENT: i32 = 10_000;
+const MAX_POWER_BITS: u64 = 131_072;
 const SQRT_DECIMAL_PLACES: u32 = 32;
 
 pub(crate) fn power(base: Value, exponent: Value) -> Result<Value, String> {
@@ -1469,7 +1476,16 @@ pub(crate) fn power(base: Value, exponent: Value) -> Result<Value, String> {
 
     let amount = match base.amount {
         Number::Finite(value) if value.is_zero() && exponent < 0 => Number::PositiveInfinity,
-        Number::Finite(value) => Number::Finite(value.pow(exponent)),
+        Number::Finite(value) => {
+            // Like pow(...), bound growth before allocating an exact power.
+            // A legal exponent can still explode a previous step's result.
+            let n = u64::from(exponent.unsigned_abs());
+            let bits = value.numer().bits().max(value.denom().bits());
+            if n > 1 && bits.saturating_mul(n) > MAX_POWER_BITS {
+                return Err("幂的结果过大".into());
+            }
+            Number::Finite(value.pow(exponent))
+        }
         Number::PositiveInfinity if exponent == 0 => Number::Finite(BigRational::one()),
         Number::PositiveInfinity if exponent > 0 => Number::PositiveInfinity,
         Number::PositiveInfinity => Number::zero(),

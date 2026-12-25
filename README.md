@@ -15,15 +15,17 @@
 
 行算是一款原生桌面计算笔记本。左侧保留算式、变量和备注，右侧对齐显示结果。修改一处单价或税率，引用它的后续算式会一起更新。文档以普通 UTF-8 文本保存，日常计算无需联网。
 
-## 下载行算 v0.1.5 · Windows x64
+## 下载行算 v0.1.6 · Windows x64
 
-**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum-v0.1.5-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.5)
+**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum-v0.1.6-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.6)
 
 两种下载方式任选其一。单文件版直接运行，ZIP 版先解压再运行 `LineSum.exe`，无需安装。
 
 **整行删除**：点击右侧行号选中算式，按 `Delete` 删除整行。**系统托盘**：运行时图标常驻，单击恢复窗口，右键可隐藏、置顶、打开设置或保存并退出。
 
-> **v0.1.5 更新**：点击标题栏「列表」右侧的「大纲」，即可按分组浏览文档。输入 `---` 新建分组时，默认用本地日期（`yyyyMMdd`）命名，旧文档中的无名分组保持原样。重命名时，「清除」右侧的「日期」「时间」可在光标处插入 `yyyy年MM月dd日` 或 `HH时mm分ss秒`，有选区则替换所选文字。
+> **v0.1.6 修复**：快速输入数字或 `---` 后立即回车，内容不再错行。按 `Esc` 关闭补全后可直接继续输入。修正了「仅选区」查找替换、跨行误双击，以及变量名含「转」或「换」时的单位换算。
+>
+> 点击标题栏「列表」右侧的「大纲」，即可按分组浏览文档。输入 `---` 新建分组时，默认用本地日期（`yyyyMMdd`）命名，旧文档中的无名分组保持原样。重命名时，「清除」右侧的「日期」「时间」可在光标处插入 `yyyy年MM月dd日` 或 `HH时mm分ss秒`，有选区则替换所选文字。
 >
 > 按 `Ctrl+D` 将当前整行复制到下一行。双击分隔行折叠或展开，单击后按 `F2` 或右键重命名。在「设置 → 常规 → 快捷键」可逐项启用、禁用或更改按键。
 >

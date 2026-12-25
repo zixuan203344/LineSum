@@ -6,13 +6,15 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.5 for Windows x64
+## Download LineSum v0.1.6 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.5/LineSum-v0.1.5-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.5)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum-v0.1.6-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.6)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
 
-**New in v0.1.5:** Open **大纲** (Outline) on the title bar to jump between sections. New sections default to the local date, and the rename dialog lets you insert the date or time anywhere in the title.
+**Fixes in v0.1.6:** Pressing Enter immediately after typing a number or `---` no longer moves the input to the wrong line. Press Esc to dismiss completions and keep typing. This release also fixes selection-only searches, accidental double-clicks across different rows, and unit conversions involving variable names containing `转` or `换`.
+
+Open **大纲** (Outline) on the title bar to jump between sections. New sections default to the local date, and the rename dialog lets you insert the date or time anywhere in the title.
 
 Press `Ctrl+D` to duplicate the current line, double-click a divider to fold or expand a section, and press `F2` on a divider to rename it. Manage individual shortcuts in **设置 → 常规 → 快捷键**.
 
@@ -91,6 +93,8 @@ Local names (`rate`) and previous-result shortcuts reset at each divider. Global
 ![LineSum recalculating totals, completing a unit name from pinyin and converting units](assets/screenshots/demo.gif)
 
 Click a result to copy it and highlight the expression. Click the right-hand line number to navigate without copying. Press `Ctrl+F` to search input, results or both. Search supports highlighting, case sensitivity, regular expressions and restricting matches to the original selection. Replace Current and Replace All affect unlocked input only.
+
+If an edit invalidates the original selection, select the text again and press `Ctrl+F`, or turn off **仅选区** (Selection only). Re-enabling live calculation refreshes matches in the results column.
 
 Inline `$...$` spans display common LaTeX math, including fractions, scripts, roots and matrices. Move the caret inside to see the source. Formulas are display annotations, not executable expressions. Currency input such as `$48 + $12` remains supported.
 

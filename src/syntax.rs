@@ -303,29 +303,18 @@ impl Appearance {
         job.wrap.max_width = f32::INFINITY;
         let mut arg_lists = Vec::new();
         for (index, line) in text.split_inclusive('\n').enumerate() {
-            if hidden(index) {
+            let folded = hidden(index);
+            if folded || crate::engine::is_separator(line) {
+                // Headers are painted and elided separately. Keep every source
+                // character for TextEdit, but don't let an invisible title
+                // stretch the editor or wrap into multiple display lines.
                 job.append(
                     line,
                     0.,
                     TextFormat {
                         font_id: FontId::monospace(0.1),
-                        line_height: Some(0.),
+                        line_height: Some(if folded { 0. } else { self.line_height() }),
                         color: Color32::TRANSPARENT,
-                        ..Default::default()
-                    },
-                );
-                continue;
-            }
-            if crate::engine::is_separator(line) {
-                // Draw the rule using the final galley; keep the source glyphs
-                // for selection, undo and editing.
-                job.append(
-                    line,
-                    0.,
-                    TextFormat {
-                        color: Color32::TRANSPARENT,
-                        font_id: FontId::monospace(self.font_size()),
-                        line_height: Some(self.line_height()),
                         ..Default::default()
                     },
                 );

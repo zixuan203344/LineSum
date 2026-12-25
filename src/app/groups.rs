@@ -1,5 +1,6 @@
 //! Folding changes only the view. All source lines, their locks, and their
 //! calculated values stay in the notebook.
+use super::row_click::RowClick;
 use super::*;
 use crate::engine::separator_title;
 use egui::{Align2, Rect, Sense, Stroke, pos2, vec2};
@@ -9,7 +10,7 @@ use std::collections::HashMap;
 pub(super) struct Groups {
     // Sorted by header; the two endpoints are always visible.
     folds: Vec<Fold>,
-    last_header_click: Option<(usize, f64)>,
+    pub(super) header_click: RowClick,
     rename: Option<Rename>,
 }
 
@@ -94,7 +95,7 @@ impl Groups {
 
     pub(super) fn sync(&mut self, book: &Notebook) {
         // An edit can put an unrelated separator at the same row.
-        self.last_header_click = None;
+        self.header_click = RowClick::default();
         self.rename = None;
         if self.folds.is_empty() {
             return;
@@ -224,17 +225,8 @@ impl NotebookApp {
             self.candidates.clear();
             self.set_cursor(ctx, self.book.range(n).end);
             self.scroll_to_cursor = false;
-            let previous = self.groups.last_header_click.take();
-            if response.clicked() {
-                // egui's click count is global: two different headers must
-                // never count as a double-click. No delayed single-click action.
-                let now = ctx.input(|i| i.time);
-                let delay = ctx.options(|o| o.input_options.max_double_click_delay);
-                if previous.is_some_and(|(row, time)| row == n && now - time <= delay) {
-                    self.toggle_group(ctx, n);
-                } else {
-                    self.groups.last_header_click = Some((n, now));
-                }
+            if response.clicked() && self.groups.header_click.is_pair(ctx, response.id) {
+                self.toggle_group(ctx, n);
             }
         }
         response.context_menu(|ui| {
@@ -261,7 +253,7 @@ impl NotebookApp {
         else {
             return;
         };
-        self.groups.last_header_click = None;
+        self.groups.header_click = RowClick::default();
         if self.book.locks.contains(&header) {
             self.set_status("分隔行已锁定，请先解锁再重命名");
             self.focus_editor = true;
@@ -279,11 +271,7 @@ impl NotebookApp {
     }
 
     pub(super) fn group_window(&mut self, ctx: &egui::Context) {
-        if let Some((_, time)) = self.groups.last_header_click
-            && ctx.input(|i| i.time != time && i.pointer.any_click())
-        {
-            self.groups.last_header_click = None;
-        }
+        self.groups.header_click.finish_frame(ctx);
         let Some(mut edit) = self.groups.rename.take() else {
             return;
         };

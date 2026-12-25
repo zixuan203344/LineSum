@@ -27,6 +27,7 @@ mod grouping;
 mod groups;
 mod outline;
 mod panels;
+mod row_click;
 mod search;
 pub(crate) mod shortcuts;
 mod sidebars;
@@ -305,7 +306,7 @@ impl NotebookApp {
                 self.constant_alert = conflict.map(|name| (name, Instant::now()));
             }
         }
-        self.search.invalidate();
+        self.search.document_changed();
         if self.groups.has_folds() {
             self.galley = None;
         }
@@ -552,7 +553,13 @@ impl eframe::App for NotebookApp {
             self.execute(ctx, command);
         }
         if self.settings.live && !self.ime {
+            let before = self.book.grouping_revision();
             self.book.calculate(self.settings.precision);
+            // Enabling live mode commits pending manual rows without a text
+            // edit. Existing result matches must include their new values.
+            if before != self.book.grouping_revision() {
+                self.search.invalidate();
+            }
         }
         self.footer(ctx);
         if self.settings.history_open {

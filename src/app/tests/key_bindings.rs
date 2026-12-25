@@ -1,6 +1,31 @@
 use super::shortcuts::{Action::*, Bindings};
 use super::*;
 
+#[test]
+fn dismissing_completion_or_rebinding_escape_keeps_the_editor_focused() {
+    for rebind in [false, true] {
+        let mut t = UiTest::new("");
+        if rebind {
+            t.app
+                .settings
+                .shortcuts
+                .configure(Close, Key::F7, Modifiers::NONE, true)
+                .unwrap();
+        }
+        t.text("sq");
+        assert!(!t.app.candidates.is_empty());
+        t.key(Key::Escape, Modifiers::NONE);
+        assert!(t.ctx.memory(|m| m.has_focus(editor_id())));
+        assert_eq!(t.app.candidates.is_empty(), !rebind);
+        if rebind {
+            t.key(Key::F7, Modifiers::NONE);
+            assert!(t.app.candidates.is_empty());
+        }
+        t.text("3");
+        assert_eq!(t.app.document, "sq3");
+    }
+}
+
 fn click_label(t: &mut UiTest, label: &str) {
     let frame = t.frame(vec![], Modifiers::NONE);
     t.click(label_center(&frame, label));
@@ -155,6 +180,7 @@ fn independent_editor_and_search_keys_and_remapped_close() {
     assert_ne!(first, t.app.caret);
     t.key(Key::Escape, Modifiers::NONE);
     assert!(t.app.search.is_open());
+    assert!(super::search::editing(&t.ctx));
     t.key(Key::F7, Modifiers::NONE);
     assert!(!t.app.search.is_open());
 }
