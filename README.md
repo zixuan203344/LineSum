@@ -15,15 +15,15 @@
 
 行算是一款原生桌面计算笔记本。左侧保留算式、变量和备注，右侧对齐显示结果。修改一处单价或税率，引用它的后续算式会一起更新。文档以普通 UTF-8 文本保存，日常计算无需联网。
 
-## 下载行算 v0.1.7 · Windows x64
+## 下载行算 v0.1.8 · Windows x64
 
-**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.7/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.7/LineSum-v0.1.7-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.7)
+**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum-v0.1.8-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.8)
 
 两种下载方式任选其一。单文件版直接运行，ZIP 版先解压再运行 `LineSum.exe`，无需安装。
 
 **整行删除**：点击右侧行号选中算式，按 `Delete` 删除整行。**系统托盘**：运行时图标常驻，单击恢复窗口，右键可隐藏、置顶、打开设置或保存并退出。
 
-> **v0.1.7 更新**：将 `.ttf` 或 `.otf` 字体文件放在 `LineSum.exe` 同一目录，无需安装。打开「设置 → 外观 → 字体与行距」，这些字体会优先列出，可按文件名或字体名查找。
+> **v0.1.8 更新**：免安装的 `.ttf`、`.otf` 字体现在也能放进程序旁的 `fonts` 或 `font` 文件夹。打开「设置 → 外观 → 字体与行距」，字体列表按 **EXE 同目录 → `fonts` → `font` → 系统字体** 的顺序显示。可按文件名或字体名查找，通过相对路径区分同名字体。
 >
 > 「设置 → 常规 → 快捷键」中的两列应用快捷键录入框统一宽度、按列左对齐，录制或禁用时不再错位。按 `F8` 唤起窗口时，分组大纲右侧的滚动条不再闪现；内容超出时仍可滚动。
 >
@@ -91,7 +91,7 @@
 
 **字体与行距**：数值和文本（原「中文字体」）可分别选择字体，也可「统一设置」。界面字体独立设置。缺字时会使用后备字体。
 
-首次打开字体列表时，程序在后台扫描字体。勾选「仅等宽字体」后，程序目录中的字体也会按此筛选。若打开列表后才放入新文件，请重启行算。
+首次打开字体列表时，程序在后台扫描字体。只读取上述三个目录中的直接文件，不扫描更深层的文件夹。「仅等宽字体」也适用于免安装字体。若打开列表后才放入新文件，请重启行算。移动程序文件夹时，保持字体与 `LineSum.exe` 的相对位置即可继续使用。
 
 ![行算的独立设置窗口与分类标签](assets/screenshots/settings.png)
 

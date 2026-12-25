@@ -1,4 +1,4 @@
-//! On-demand font discovery. Check portable fonts next to the executable
+//! On-demand font discovery. Check portable fonts by the executable and in fonts/ and font/
 //! first, then scan just the metadata of the installed system families.
 use std::{
     borrow::Cow,
@@ -13,6 +13,7 @@ use ttf_parser::{Face as Font, PlatformId, RawFace, RawFaceTables, Tag, name_id}
 const MAX_FILE: u64 = 128 * 1024 * 1024;
 const MAX_FACES: u32 = 128;
 const MAX_TABLE: u32 = 2 * 1024 * 1024;
+const PORTABLE_DIRS: [&str; 3] = ["", "fonts", "font"];
 
 // Keep only the fallback for the lifetime of the process. Epaint can borrow
 // this TTC for the UI and editor too, avoiding large copies on startup or DPI
@@ -50,7 +51,7 @@ pub(crate) struct Face {
     pub digits: bool,
     pub index: u32,
     // System files retain their canonical absolute paths. A portable font
-    // stores exactly one filename so the entire directory can be moved.
+    // stores a relative path so the entire directory can be moved.
     file: PathBuf,
     // Prepared once by the background scanner, including translated names.
     // Older saved settings simply have no search keys; the list is always
@@ -79,8 +80,10 @@ fn search_keys(font: &Font<'_>, display: &str, family: &str, file: &Path) -> Vec
     if let Some(stem) = file.file_stem().and_then(|s| s.to_str()) {
         add(stem);
     }
-    if let Some(filename) = local_name(file) {
+    if let Some(relative) = local_name(file) {
+        let filename = relative.rsplit('/').next().unwrap_or(relative);
         add(filename);
+        add(relative);
     }
     for record in font.names().into_iter().take(2048) {
         if matches!(
@@ -194,11 +197,38 @@ fn executable_directory() -> Option<PathBuf> {
 
 fn local_name(file: &Path) -> Option<&str> {
     let name = file.to_str()?;
-    if file.file_name()? != file.as_os_str() || name.contains(['/', '\\', ':', '\0']) {
+    // Portable settings use forward slashes on every OS. Accept only the
+    // three explicitly supported locations, never arbitrary nested paths.
+    if name.contains(['\\', ':', '\0']) {
+        return None;
+    }
+    if let Some((dir, leaf)) = name.split_once('/')
+        && (dir.is_empty() || !PORTABLE_DIRS.contains(&dir) || leaf.contains('/'))
+    {
         return None;
     }
     let ext = file.extension()?.to_str()?;
     (ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf")).then_some(name)
+}
+
+fn portable_directory(root: &Path, dir: &str) -> Option<PathBuf> {
+    if dir.is_empty() {
+        return Some(root.to_owned());
+    }
+    let path = root.join(dir);
+    let meta = path.symlink_metadata().ok()?;
+    if !meta.is_dir() || meta.is_symlink() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // Do not follow directory junctions to another folder or drive.
+        if meta.file_attributes() & 0x400 != 0 {
+            return None;
+        }
+    }
+    Some(path)
 }
 
 fn read_bytes(file: File, size: u64) -> Option<Vec<u8>> {
@@ -215,11 +245,14 @@ fn outline_font(bytes: &[u8], index: u32) -> Option<Font<'_>> {
 // Inspect one local file at a time. Unlike the system metadata scan, also
 // validate outlines before listing a newly dropped, possibly truncated file.
 fn read_local(root: &Path, file: &Path) -> Option<(Face, Vec<u8>)> {
-    let path = root.join(local_name(file)?);
+    let relative = local_name(file)?;
+    let (dir, leaf) = relative.split_once('/').unwrap_or(("", relative));
+    let folder = portable_directory(root, dir)?;
+    let path = folder.join(leaf);
     if !root.is_absolute() || !path.symlink_metadata().ok()?.is_file() {
         return None;
     }
-    let (handle, size) = open(root, &path)?;
+    let (handle, size) = open(&folder, &path)?;
     let bytes = read_bytes(handle, size)?;
     if ttf_parser::fonts_in_collection(&bytes).is_some() {
         return None;
@@ -516,18 +549,29 @@ pub(crate) fn scan() -> Vec<Face> {
 
 fn scan_in(local: Option<&Path>, installed: &[PathBuf]) -> Vec<Face> {
     let mut faces = Vec::new();
-    if let Some(root) = local
-        && let Ok(files) = fs::read_dir(root)
-    {
-        for entry in files.flatten() {
-            let filename = entry.file_name();
-            if let Some((face, _)) = read_local(root, Path::new(&filename)) {
-                faces.push(face);
+    if let Some(root) = local {
+        for dir in PORTABLE_DIRS {
+            let Some(folder) = portable_directory(root, dir) else {
+                continue;
+            };
+            let Ok(files) = fs::read_dir(folder) else {
+                continue;
+            };
+            let first = faces.len();
+            for entry in files.flatten() {
+                let Ok(mut name) = entry.file_name().into_string() else {
+                    continue;
+                };
+                if !dir.is_empty() {
+                    name = format!("{dir}/{name}");
+                }
+                if let Some((face, _)) = read_local(root, Path::new(&name)) {
+                    faces.push(face);
+                }
             }
+            // Group by location first; same-name files remain distinct.
+            faces[first..].sort_by_cached_key(|f| (f.name.to_lowercase(), f.file.clone()));
         }
-        // Different files of the same family (e.g. regular and bold) must
-        // remain independently selectable, even if also installed globally.
-        faces.sort_by_cached_key(|f| (f.name.to_lowercase(), f.file.clone()));
     }
     let mut candidates = Vec::new();
     for root in installed {
@@ -628,8 +672,58 @@ mod tests {
     }
 
     #[test]
-    fn portable_settings_only_accept_a_single_filename() {
+    fn portable_fonts_follow_directory_priority_and_survive_a_move() {
+        let defs = eframe::egui::FontDefinitions::default();
+        let hack = defs.font_data["Hack"].font.as_ref();
+        let temp = TestDirectory::new();
+        let root = temp.0.join("LineSum");
+        let system = temp.0.join("installed");
+        fs::create_dir_all(root.join("fonts/nested")).unwrap();
+        fs::create_dir_all(root.join("font")).unwrap();
+        fs::create_dir(&system).unwrap();
+        for name in [
+            "Same.ttf",
+            "fonts/Same.ttf",
+            "font/Same.ttf",
+            "fonts/nested/Skip.otf",
+        ] {
+            fs::write(root.join(name), hack).unwrap();
+        }
+        fs::write(system.join("Same.ttf"), hack).unwrap();
+        let faces = scan_in(Some(&root), &[system]);
+        assert_eq!(
+            faces.iter().map(Face::local_filename).collect::<Vec<_>>(),
+            [
+                Some("Same.ttf"),
+                Some("fonts/Same.ttf"),
+                Some("font/Same.ttf"),
+                None
+            ]
+        );
+        let moved = temp.0.join("Moved");
+        fs::rename(&root, &moved).unwrap();
+        for face in &faces[..3] {
+            assert_eq!(face.match_rank(&search_key("same.ttf")), Some(1));
+            let restored: Face =
+                serde_json::from_str(&serde_json::to_string(face).unwrap()).unwrap();
+            assert_eq!(restored.local_bytes(&moved).unwrap().as_ref(), hack);
+        }
+        assert_eq!(faces[1].match_rank(&search_key("fonts/Same.ttf")), Some(1));
+        fs::remove_file(moved.join("fonts/Same.ttf")).unwrap();
+        assert!(faces[1].local_bytes(&moved).is_none());
+        assert!(faces[2].local_bytes(&moved).is_some());
+    }
+
+    #[test]
+    fn portable_settings_only_accept_files_in_named_locations() {
         for path in [
+            "fonts/../Local.ttf",
+            "font/sub/Local.ttf",
+            "fonts//Local.ttf",
+            "fonts/./Local.ttf",
+            "font/Local.ttc",
+            "font/D:Other.otf",
+            "fonts/Local.ttf:Other.ttf",
             "sub/Local.ttf",
             r"sub\Local.ttf",
             "../Local.ttf",

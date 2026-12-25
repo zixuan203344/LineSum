@@ -6,13 +6,13 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.7 for Windows x64
+## Download LineSum v0.1.8 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.7/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.7/LineSum-v0.1.7-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.7)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum-v0.1.8-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.8)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
 
-**New in v0.1.7:** Place `.ttf` or `.otf` files alongside `LineSum.exe` to use them without installing them. These fonts appear first in the font list. Search by filename or font name.
+**New in v0.1.8:** Portable `.ttf` and `.otf` files can now live in a `fonts` or `font` folder beside `LineSum.exe`. The font list shows relative paths so you can distinguish fonts with the same name.
 
 Under **设置 → 常规 → 快捷键**, shortcut fields now have equal widths and align along the left edge of each column. They stay in place while you record or disable a shortcut. The scrollbar on the right of the outline no longer flashes when you bring up LineSum with `F8`. You can still scroll through long outlines.
 
@@ -131,7 +131,8 @@ Under **外观** (Appearance):
 
 - **主题配色**: Pick one of six themes, toggle syntax highlighting and right-hand line numbers, or customize syntax colors. Color pickers normalize HEX with or without `#` (`abc` and `#aabbcc` become `#AABBCC`) and accept RGB (`12,34,56` or `rgb(12, 34, 56)`). Press Enter or leave the field to apply. Invalid input keeps the previous color.
 - **字体与行距**: Set separate fonts for numbers and text (formerly labeled **中文字体**) in both columns, or use **统一设置** to share one font. Missing characters use a fallback font. The UI font for menus, toolbars and settings is independent. Hover over the size field and scroll for steps of one, or Ctrl+scroll for steps of five.
-- **Portable fonts**: LineSum scans for fonts in the background the first time you open the font list. It lists `.ttf` and `.otf` files from the executable’s folder first. Type a filename or font name, then click a match or use the arrow keys and Enter. **仅等宽字体** (monospace only) also filters these fonts. If you add files after opening the list, restart LineSum to pick them up.
+- **Portable fonts**: The first time you open the font list, LineSum scans in the background in this order: **the executable’s folder → `fonts` → `font` → system fonts**. Only `.ttf` and `.otf` files directly inside the first three folders are included. For example, `fonts/Example.ttf` is listed but `fonts/archive/Example.ttf` is not. Restart LineSum if you add files after opening the list.
+- **Finding and moving fonts**: Search by filename or font name. Click a match or use the arrow keys and Enter. **仅等宽字体** (monospace only) also filters portable fonts. When moving the application folder, keep the font files in the same locations relative to `LineSum.exe`.
 - **行样式与窗口**: Choose rules or row fills. Enable **分组变色** to tint the input column by section without changing the results. Adjust editor opacity and each theme’s soft shadow color, size and strength. Maximizing or going full screen hides the shadow.
 
 The remaining tabs cover input and calculation, result hover cards, a quick reference with copyable examples, and About. About links to [this version by zixuan203344](https://github.com/zixuan203344/LineSum) and the [original Facit by mangefox](https://github.com/mangefox/facit).
