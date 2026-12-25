@@ -88,8 +88,19 @@ impl NotebookApp {
         ui.spacing_mut().scroll.floating = false;
         ui.spacing_mut().scroll.bar_width = 5.;
         let rows_id = Id::new(("outline-rows", &self.document_path));
+        // show_rows has a known height. Never inherit an animated scrollbar
+        // from the much smaller viewport reported during minimize/restore.
+        let gap = ui.spacing().item_spacing.y;
+        let stride = ROW_HEIGHT + gap;
+        let overflow = stride * headers.len() as f32 - gap > height + 0.5;
+        let scroll_id = rows_id.with(overflow);
         let mut scroll = egui::ScrollArea::vertical()
-            .id_salt(rows_id)
+            .id_salt(scroll_id)
+            .scroll_bar_visibility(if overflow {
+                egui::scroll_area::ScrollBarVisibility::AlwaysVisible
+            } else {
+                egui::scroll_area::ScrollBarVisibility::AlwaysHidden
+            })
             .auto_shrink([false, false])
             .min_scrolled_height(ROW_HEIGHT.min(height))
             .max_height(height);
@@ -99,19 +110,21 @@ impl NotebookApp {
         let active_id = ui.id().with("outline-active");
         let changed = ui.data_mut(|d| {
             let last = d.get_temp::<(Id, Option<usize>)>(active_id);
-            if last == Some((rows_id, active)) {
+            if last == Some((scroll_id, active)) {
                 return false;
             }
-            d.insert_temp(active_id, (rows_id, active));
+            d.insert_temp(active_id, (scroll_id, active));
             true
         });
-        if changed {
+        if !overflow {
+            scroll = scroll.vertical_scroll_offset(0.);
+        } else if changed {
             // A caret above the first header belongs at the top too.
             let index = active.unwrap_or(0);
             let offset =
-                egui::scroll_area::State::load(ui.ctx(), ui.make_persistent_id(Id::new(rows_id)))
+                egui::scroll_area::State::load(ui.ctx(), ui.make_persistent_id(Id::new(scroll_id)))
                     .map_or(0., |s| s.offset.y);
-            let top = index as f32 * (ROW_HEIGHT + ui.spacing().item_spacing.y);
+            let top = index as f32 * stride;
             if top < offset || top + ROW_HEIGHT > offset + height {
                 scroll = scroll.vertical_scroll_offset((top - (height - ROW_HEIGHT) * 0.5).max(0.));
             }
@@ -128,7 +141,7 @@ impl NotebookApp {
                 if response.clicked() {
                     // A partially visible row must stay under the pointer for
                     // the second click, not re-center as for a keyboard jump.
-                    ui.data_mut(|d| d.insert_temp(active_id, (rows_id, Some(index))));
+                    ui.data_mut(|d| d.insert_temp(active_id, (scroll_id, Some(index))));
                     action = Some(Action::Jump(n, response.id));
                 }
                 response.context_menu(|ui| {

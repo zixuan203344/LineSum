@@ -31,13 +31,20 @@ enum Role {
 }
 impl Role {
     fn accepts(self, face: &Face, mono: bool) -> bool {
-        (!mono || face.mono)
-            && match self {
-                Self::Numbers => face.digits,
-                Self::Chinese => face.cjk,
-                Self::Both => face.cjk && face.digits,
-                Self::Ui => face.cjk || face.digits,
-            }
+        if mono && !face.mono {
+            return false;
+        }
+        // Portable Latin fonts can style variables and unit symbols too.
+        // Missing glyphs fall through to the existing expression families.
+        if face.local_filename().is_some() {
+            return self != Self::Ui;
+        }
+        match self {
+            Self::Numbers => face.digits,
+            Self::Chinese => face.cjk,
+            Self::Both => face.cjk && face.digits,
+            Self::Ui => face.cjk || face.digits,
+        }
     }
 }
 
@@ -243,6 +250,12 @@ impl Choices {
         }
         let latin = FontFamily::Name(LATIN.into());
         let chinese = FontFamily::Name(HAN.into());
+        let portable_text = self
+            .chinese
+            .as_ref()
+            .and_then(Face::local_filename)
+            .is_some();
+        let is_text = |c: char| is_han(c) || (portable_text && c.is_alphabetic());
         let old = std::mem::take(&mut job.sections);
         job.sections.reserve(old.len());
         for mut section in old {
@@ -255,10 +268,10 @@ impl Choices {
             }
             let start = section.byte_range.start;
             let text = &job.text[section.byte_range.clone()];
-            let mut han = !self.joined && text.starts_with(is_han);
+            let mut han = !self.joined && text.starts_with(is_text);
             if !self.joined {
                 for (offset, c) in text.char_indices().skip(1) {
-                    if is_han(c) != han {
+                    if is_text(c) != han {
                         let mut head = section.clone();
                         head.byte_range.end = start + offset;
                         head.format.font_id.family =
@@ -296,6 +309,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn portable_text_styles_unit_symbols_and_variables_without_changing_source() {
+        let choices = Choices {
+            numbers: Some(Face::test_local("Display", "Numbers.ttf")),
+            chinese: Some(Face::test_local("Text", "Text.otf")),
+            ..Default::default()
+        };
+        let raw = "rate=12.5海里转km";
+        let mut job =
+            LayoutJob::simple_singleline(raw.into(), FontId::monospace(16.), egui::Color32::WHITE);
+        choices.style_job(&mut job);
+        let parts: Vec<_> = job
+            .sections
+            .iter()
+            .map(|s| {
+                (
+                    &job.text[s.byte_range.clone()],
+                    s.format.font_id.family.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("rate", FontFamily::Name(HAN.into())),
+                ("=12.5", FontFamily::Name(LATIN.into())),
+                ("海里转km", FontFamily::Name(HAN.into())),
+            ]
+        );
+        assert_eq!(job.text, raw);
+    }
+
+    #[test]
     #[cfg(windows)]
     fn windows_picker_loads_fonts_and_preserves_expression_offsets() {
         if !std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_default())
@@ -304,7 +349,8 @@ mod tests {
         {
             return;
         }
-        let fonts = font_list::scan();
+        let mut fonts = font_list::scan();
+        fonts.retain(|face| face.local_filename().is_none());
         eprintln!(
             "{} fonts, {} CJK, {} monospaced, {} monospaced CJK",
             fonts.len(),

@@ -54,11 +54,16 @@ impl Edit {
                 self.cursor = self
                     .hits
                     .iter()
-                    .position(|(_, f)| f.name == old.name)
+                    .position(|(_, f)| {
+                        f.name == old.name && f.local_filename() == old.local_filename()
+                    })
                     .unwrap_or(0);
             }
         } else {
-            self.hits.sort_by_key(|&(rank, _)| rank);
+            // Prefer local faces for equivalent matches. A fully typed
+            // system name still outranks a local prefix or substring.
+            self.hits
+                .sort_by_key(|&(rank, f)| (rank / 2, f.local_filename().is_none(), rank));
         }
         self.filter = Some((query, mono));
         true
@@ -83,7 +88,21 @@ impl Edit {
 
     fn scroll_to_cursor(&mut self, height: f32, center: bool) {
         let y = self.cursor as f32 * ROW;
-        let top = if center {
+        let top = if center
+            && self.filter.as_ref().is_some_and(|(q, _)| q.is_empty())
+            && self
+                .hits
+                .first()
+                .is_some_and(|(_, f)| f.local_filename().is_some())
+            && self
+                .hits
+                .get(self.cursor)
+                .is_some_and(|(_, f)| f.local_filename().is_none())
+        {
+            // Keep portable choices visible when opening on a system font.
+            // Arrow keys still follow the cursor.
+            0.
+        } else if center {
             y - (height - ROW) * 0.5
         } else {
             self.offset.clamp(y + ROW - height, y)
@@ -105,7 +124,7 @@ impl Edit {
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         if self.hits.is_empty() {
             let status = if loading {
-                "正在读取系统字体…"
+                "正在读取字体…"
             } else {
                 "未找到匹配字体"
             };
@@ -126,7 +145,14 @@ impl Edit {
             let mut clicked = false;
             for i in range {
                 let face = self.hits[i].1;
-                if ui.selectable_label(i == self.cursor, &face.name).clicked() {
+                let row = if let Some(file) = face.local_filename() {
+                    let label = format!("本地 · {}  ({file})", face.name);
+                    ui.selectable_label(i == self.cursor, label.as_str())
+                        .on_hover_text(label)
+                } else {
+                    ui.selectable_label(i == self.cursor, &face.name)
+                };
+                if row.clicked() {
                     self.cursor = i;
                     clicked = true;
                 }
@@ -151,7 +177,7 @@ fn picker_with_catalogue(
 ) {
     let (label, hint) = match role {
         Role::Numbers => ("数值字体", "默认 · Hack"),
-        Role::Chinese => ("中文字体", "系统默认中文字体"),
+        Role::Chinese => ("文本字体", "系统默认中文字体"),
         Role::Both => ("统一字体", "系统默认中文字体"),
         Role::Ui => ("界面字体", "默认界面字体"),
     };
@@ -165,7 +191,10 @@ fn picker_with_catalogue(
         edit = Edit {
             text: selected
                 .as_ref()
-                .map_or_else(String::new, |s| s.name.clone()),
+                .map_or_else(String::new, |s| match s.local_filename() {
+                    Some(file) => format!("{}  ({file})", s.name),
+                    None => s.name.clone(),
+                }),
             ..Default::default()
         };
     }
@@ -579,6 +608,49 @@ mod tests {
         edit.refresh(samples(), Role::Ui, false);
         assert!(!edit.exact());
         assert_eq!(edit.current().unwrap().name, "微软雅黑");
+    }
+
+    #[test]
+    fn portable_fonts_are_first_searchable_and_distinct_from_installed_names() {
+        static FACES: OnceLock<Vec<Face>> = OnceLock::new();
+        let faces = FACES.get_or_init(|| {
+            let mut local = Face::test_local("Display", "Display-Bold.OTF");
+            local.cjk = false;
+            let mut mono = Face::test_local("Mono", "Mono.ttf");
+            mono.mono = true;
+            vec![
+                local,
+                mono,
+                Face::test_face("A", "A"),
+                Face::test_face("Display", "Display"),
+            ]
+        });
+        for role in [Role::Numbers, Role::Chinese, Role::Both] {
+            let mut edit = Edit {
+                original: Some(faces[3].clone()),
+                ..Default::default()
+            };
+            edit.refresh(faces, role, false);
+            assert_eq!(edit.hits[0].1.local_filename(), Some("Display-Bold.OTF"));
+            assert_eq!(edit.cursor, 3);
+            edit.scroll_to_cursor(2. * ROW, true);
+            assert_eq!(edit.offset, 0.);
+            edit.typed = true;
+            for q in ["display", "display-bold.otf"] {
+                edit.text = q.into();
+                edit.refresh(faces, role, false);
+                assert!(edit.exact());
+                assert_eq!(edit.current(), Some(faces[0].clone()));
+            }
+            edit.text.clear();
+            edit.refresh(faces, role, true);
+            assert_eq!(edit.hits.len(), 1);
+            assert_eq!(edit.current(), Some(faces[1].clone()));
+        }
+        let mut edit = Edit::default();
+        edit.refresh(faces, Role::Ui, false);
+        assert_eq!(edit.hits.len(), 2);
+        assert!(edit.hits.iter().all(|(_, f)| f.local_filename().is_none()));
     }
 
     #[test]

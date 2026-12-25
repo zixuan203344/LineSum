@@ -24,6 +24,52 @@ fn labels(t: &mut UiTest, title: &str) -> Vec<egui::Pos2> {
 }
 
 #[test]
+fn quick_entry_restores_the_full_outline_width_on_the_first_visible_frame() {
+    let mut t = UiTest::new(&"--- [分组]\n1\n".repeat(7));
+    t.app.toggle_outline(&t.ctx);
+    let draw = |t: &mut UiTest, height: f32| {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800., height),
+            )),
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .minimized = Some(height < 200.);
+        let frame = t.ctx.run(input, |ctx| t.app.outline_panel(ctx));
+        let numbers: Vec<_> = frame
+            .shapes
+            .iter()
+            .filter_map(|s| {
+                let egui::Shape::Text(text) = &s.shape else {
+                    return None;
+                };
+                if text.galley.text() != "13" {
+                    return None;
+                }
+                Some(text.pos.x)
+            })
+            .collect();
+        *numbers.last().expect("last group should be visible")
+    };
+    let original = draw(&mut t, 600.);
+    for _ in 0..3 {
+        for _ in 0..8 {
+            draw(&mut t, 150.);
+        }
+        assert!(draw(&mut t, 150.) < original - 3.);
+        t.app.focus_quick_entry(&t.ctx);
+        for _ in 0..8 {
+            assert!((draw(&mut t, 600.) - original).abs() < 0.5);
+        }
+    }
+}
+
+#[test]
 fn outline_works_with_or_without_files_and_handles_empty_documents() {
     let mut t = UiTest::new("1+1");
     let initial_files = t.app.files_shown();

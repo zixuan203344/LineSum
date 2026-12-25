@@ -1,5 +1,5 @@
-//! On-demand system font discovery. The picker needs names and advances, not
-//! the (often multi-megabyte) outlines of every installed CJK typeface.
+//! On-demand font discovery. Check portable fonts next to the executable
+//! first, then scan just the metadata of the installed system families.
 use std::{
     borrow::Cow,
     collections::HashSet,
@@ -49,6 +49,8 @@ pub(crate) struct Face {
     pub cjk: bool,
     pub digits: bool,
     pub index: u32,
+    // System files retain their canonical absolute paths. A portable font
+    // stores exactly one filename so the entire directory can be moved.
     file: PathBuf,
     // Prepared once by the background scanner, including translated names.
     // Older saved settings simply have no search keys; the list is always
@@ -77,6 +79,9 @@ fn search_keys(font: &Font<'_>, display: &str, family: &str, file: &Path) -> Vec
     if let Some(stem) = file.file_stem().and_then(|s| s.to_str()) {
         add(stem);
     }
+    if let Some(filename) = local_name(file) {
+        add(filename);
+    }
     for record in font.names().into_iter().take(2048) {
         if matches!(
             record.name_id,
@@ -96,6 +101,10 @@ fn search_keys(font: &Font<'_>, display: &str, family: &str, file: &Path) -> Vec
 }
 
 impl Face {
+    pub(crate) fn local_filename(&self) -> Option<&str> {
+        local_name(&self.file)
+    }
+
     /// Display name wins ties with aliases, but any exact match beats a prefix.
     pub(crate) fn match_rank(&self, query: &str) -> Option<u8> {
         self.keys
@@ -129,11 +138,31 @@ impl Face {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_local(name: &str, file: &str) -> Self {
+        Self {
+            file: file.into(),
+            ..Self::test_face(name, file)
+        }
+    }
+
+    fn local_bytes(&self, root: &Path) -> Option<Cow<'static, [u8]>> {
+        if self.index != 0 {
+            return None;
+        }
+        let (face, bytes) = read_local(root, &self.file)?;
+        (self.name == face.name && self.digits == face.digits && self.cjk == face.cjk)
+            .then_some(Cow::Owned(bytes))
+    }
+
     /// Revalidate saved settings and TTC membership on use. A font may have
     /// been moved, uninstalled, or replaced since the last session.
     pub fn bytes(&self) -> Option<Cow<'static, [u8]>> {
         if self.index >= MAX_FACES {
             return None;
+        }
+        if self.file.is_relative() {
+            return self.local_bytes(&executable_directory()?);
         }
         let (file, size) = directories()
             .iter()
@@ -144,21 +173,63 @@ impl Face {
         {
             Cow::Borrowed(cached)
         } else {
-            let mut bytes = Vec::with_capacity(size as usize);
-            if file.take(size + 1).read_to_end(&mut bytes).ok()? as u64 != size {
-                return None;
-            }
-            Cow::Owned(bytes)
+            Cow::Owned(read_bytes(file, size)?)
         };
-        let font = Font::parse(&bytes, self.index).ok()?;
-        let tables = font.tables();
-        if (tables.glyf.is_none() && tables.cff.is_none() && tables.cff2.is_none())
-            || family(&font)?.0 != self.name
-        {
+        let font = outline_font(&bytes, self.index)?;
+        if family(&font)?.0 != self.name {
             return None;
         }
         Some(bytes)
     }
+}
+
+fn executable_directory() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    if !dir.is_absolute() {
+        return None;
+    }
+    dir.canonicalize().ok()
+}
+
+fn local_name(file: &Path) -> Option<&str> {
+    let name = file.to_str()?;
+    if file.file_name()? != file.as_os_str() || name.contains(['/', '\\', ':', '\0']) {
+        return None;
+    }
+    let ext = file.extension()?.to_str()?;
+    (ext.eq_ignore_ascii_case("ttf") || ext.eq_ignore_ascii_case("otf")).then_some(name)
+}
+
+fn read_bytes(file: File, size: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(size as usize);
+    (file.take(size + 1).read_to_end(&mut bytes).ok()? as u64 == size).then_some(bytes)
+}
+
+fn outline_font(bytes: &[u8], index: u32) -> Option<Font<'_>> {
+    let font = Font::parse(bytes, index).ok()?;
+    let tables = font.tables();
+    (tables.glyf.is_some() || tables.cff.is_some() || tables.cff2.is_some()).then_some(font)
+}
+
+// Inspect one local file at a time. Unlike the system metadata scan, also
+// validate outlines before listing a newly dropped, possibly truncated file.
+fn read_local(root: &Path, file: &Path) -> Option<(Face, Vec<u8>)> {
+    let path = root.join(local_name(file)?);
+    if !root.is_absolute() || !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let (handle, size) = open(root, &path)?;
+    let bytes = read_bytes(handle, size)?;
+    if ttf_parser::fonts_in_collection(&bytes).is_some() {
+        return None;
+    }
+    let font = outline_font(&bytes, 0)?;
+    if font.ascender() <= font.descender() {
+        return None;
+    }
+    let (_, _, face) = describe(&font, file, 0, true)?;
+    Some((face, bytes))
 }
 
 fn directories() -> Vec<PathBuf> {
@@ -291,7 +362,7 @@ fn family(font: &Font<'_>) -> Option<(String, String)> {
 
 type Rank = (bool, u16, u16, bool, bool);
 
-fn describe(font: &Font<'_>, file: &Path, index: u32) -> Option<(Rank, String, Face)> {
+fn describe(font: &Font<'_>, file: &Path, index: u32, local: bool) -> Option<(Rank, String, Face)> {
     let (name, family) = family(font)?;
     let advance = |c| {
         let glyph = font.glyph_index(c)?;
@@ -299,12 +370,14 @@ fn describe(font: &Font<'_>, file: &Path, index: u32) -> Option<(Rank, String, F
     };
     let covers = |sample: &str| sample.chars().all(|c| advance(c).is_some());
     let cjk = covers("中文米元");
-    if !cjk && !covers("AaMiWz") {
+    let digits = covers("0123456789");
+    let numeric_only = !cjk && !covers("AaMiWz");
+    if numeric_only && !(local && digits) {
         return None;
     }
-    let digits = covers("0123456789");
     // Some Chinese fonts are dual-width without setting post.isFixedPitch.
     let mono = font.is_monospaced()
+        || numeric_only && "123456789".chars().all(|c| advance(c) == advance('0'))
         || advance('i').is_some_and(|half| {
             let close = |ch, target| advance(ch).is_some_and(|w| w.abs_diff(target) <= 1);
             "WmM10 .+".chars().all(|c| close(c, half))
@@ -392,7 +465,7 @@ fn inspect(
         ..Default::default()
     })
     .ok()?;
-    describe(&font, path, index)
+    describe(&font, path, index, false)
 }
 
 fn visit(root: &Path, dir: &Path, depth: u8, out: &mut Vec<(Rank, String, Face)>) {
@@ -438,9 +511,27 @@ fn visit(root: &Path, dir: &Path, depth: u8, out: &mut Vec<(Rank, String, Face)>
 }
 
 pub(crate) fn scan() -> Vec<Face> {
+    scan_in(executable_directory().as_deref(), &directories())
+}
+
+fn scan_in(local: Option<&Path>, installed: &[PathBuf]) -> Vec<Face> {
+    let mut faces = Vec::new();
+    if let Some(root) = local
+        && let Ok(files) = fs::read_dir(root)
+    {
+        for entry in files.flatten() {
+            let filename = entry.file_name();
+            if let Some((face, _)) = read_local(root, Path::new(&filename)) {
+                faces.push(face);
+            }
+        }
+        // Different files of the same family (e.g. regular and bold) must
+        // remain independently selectable, even if also installed globally.
+        faces.sort_by_cached_key(|f| (f.name.to_lowercase(), f.file.clone()));
+    }
     let mut candidates = Vec::new();
-    for root in directories() {
-        visit(&root, &root, 0, &mut candidates);
+    for root in installed {
+        visit(root, root, 0, &mut candidates);
     }
     candidates.sort_unstable_by(|a, b| {
         a.0.cmp(&b.0)
@@ -449,13 +540,14 @@ pub(crate) fn scan() -> Vec<Face> {
     });
     let mut families = HashSet::new();
     let mut names = HashSet::new();
-    let mut faces: Vec<_> = candidates
+    let mut system: Vec<_> = candidates
         .into_iter()
         .filter_map(|(_, key, face)| {
             (families.insert(key) && names.insert(face.name.to_lowercase())).then_some(face)
         })
         .collect();
-    faces.sort_by_cached_key(|f| f.name.to_lowercase());
+    system.sort_by_cached_key(|f| f.name.to_lowercase());
+    faces.extend(system);
     faces
 }
 
@@ -463,6 +555,132 @@ pub(crate) fn scan() -> Vec<Face> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir()
+                .join(format!("linesum-fonts-{}-{nonce}-{id}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path.canonicalize().unwrap())
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn portable_fonts_are_first_distinct_searchable_and_relocatable() {
+        let defs = eframe::egui::FontDefinitions::default();
+        let hack = defs.font_data["Hack"].font.as_ref();
+        let temp = TestDirectory::new();
+        let app = temp.0.join("app");
+        let installed = temp.0.join("system");
+        fs::create_dir_all(app.join("sub")).unwrap();
+        fs::create_dir(&installed).unwrap();
+        for file in ["Regular.TtF", "Bold.oTf", "Other.ttc", "sub/Hidden.ttf"] {
+            fs::write(app.join(file), hack).unwrap();
+        }
+        fs::write(app.join("Broken.ttf"), &hack[..64]).unwrap();
+        fs::write(
+            app.join("Icons.otf"),
+            defs.font_data["NotoEmoji-Regular"].font.as_ref(),
+        )
+        .unwrap();
+        fs::write(installed.join("Hack.ttf"), hack).unwrap();
+        fs::write(installed.join("Duplicate.ttf"), hack).unwrap();
+        let faces = scan_in(Some(&app), &[installed]);
+        assert_eq!(
+            faces.iter().map(Face::local_filename).collect::<Vec<_>>(),
+            [Some("Bold.oTf"), Some("Regular.TtF"), None]
+        );
+        assert!(faces.iter().all(|f| f.name == "Hack"));
+        assert_ne!(faces[0], faces[1]);
+        assert_eq!(faces[0].match_rank(&search_key("bold.OTF")), Some(1));
+        assert_eq!(faces[1].match_rank(&search_key("Regular")), Some(1));
+        assert_eq!(faces[2].match_rank(&search_key("Hack")), Some(0));
+        let mut saved = serde_json::to_value(&faces[0]).unwrap();
+        assert_eq!(saved["file"], "Bold.oTf");
+        saved.as_object_mut().unwrap().remove("keys");
+        let mut restored: Face = serde_json::from_value(saved).unwrap();
+        let moved = temp.0.join("moved");
+        fs::rename(&app, &moved).unwrap();
+        assert!(restored.local_bytes(&app).is_none());
+        assert_eq!(restored.local_bytes(&moved).unwrap().as_ref(), hack);
+        restored.index = 1;
+        assert!(restored.local_bytes(&moved).is_none());
+        restored.index = 0;
+        restored.name.push('!');
+        assert!(restored.local_bytes(&moved).is_none());
+        fs::write(moved.join("Bold.oTf"), &hack[..64]).unwrap();
+        assert!(faces[0].local_bytes(&moved).is_none());
+    }
+
+    #[test]
+    fn portable_settings_only_accept_a_single_filename() {
+        for path in [
+            "sub/Local.ttf",
+            r"sub\Local.ttf",
+            "../Local.ttf",
+            r"..\Local.ttf",
+            "./Local.ttf",
+            "/Local.ttf",
+            r"D:\Local.ttf",
+            "a:b.ttf",
+            "Local.ttc",
+            "Local.otc",
+            "Local.txt",
+            "",
+        ] {
+            let face = Face::test_local("Hack", path);
+            assert_eq!(face.local_filename(), None, "{path}");
+        }
+        assert_eq!(
+            Face::test_local("Hack", "字体.OTF").local_filename(),
+            Some("字体.OTF")
+        );
+    }
+
+    #[test]
+    fn only_portable_fonts_can_have_just_the_ten_digits() {
+        let defs = eframe::egui::FontDefinitions::default();
+        let mut bytes = defs.font_data["Hack"].font.to_vec();
+        // Replace the test font's character map with a single format-6
+        // subtable containing only the ten decimal digits, retaining the
+        // original glyphs, outlines, advances and family names.
+        let font = Font::parse(&bytes, 0).unwrap();
+        let record = font
+            .raw_face()
+            .table_records
+            .binary_search_by(|r| r.tag.cmp(&Tag::from_bytes(b"cmap")))
+            .unwrap()
+            .1;
+        let cmap: Vec<u8> = [0u16, 1, 3, 1, 0, 12, 6, 30, 0, 48, 10]
+            .into_iter()
+            .chain(('0'..='9').map(|c| font.glyph_index(c).unwrap().0))
+            .flat_map(u16::to_be_bytes)
+            .collect();
+        let start = record.offset as usize;
+        bytes[start..start + cmap.len()].copy_from_slice(&cmap);
+        let temp = TestDirectory::new();
+        fs::write(temp.0.join("Display.ttf"), &bytes).unwrap();
+        let local = scan_in(Some(&temp.0), &[]);
+        assert_eq!(local.len(), 1);
+        assert!(local[0].digits && !local[0].cjk);
+        assert_eq!(local[0].local_bytes(&temp.0).unwrap().as_ref(), bytes);
+        assert!(scan_in(None, std::slice::from_ref(&temp.0)).is_empty());
+    }
 
     #[test]
     fn font_paths_stay_below_the_allowed_root() {
@@ -485,7 +703,7 @@ mod tests {
         };
         let Some((_, _, mut face)) = Font::parse(data, 0)
             .ok()
-            .and_then(|font| describe(&font, path, 0))
+            .and_then(|font| describe(&font, path, 0, false))
         else {
             return;
         };

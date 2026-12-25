@@ -179,8 +179,17 @@ impl Editor {
             } else {
                 &Action::ALL[..12]
             };
-            for pair in actions.chunks(2) {
-                ui.columns(2, |cols| {
+            // allocate_ui_with_layout alone shrinks to the checkbox text.
+            // Reserve the same label, key and reset slots across both pages.
+            let title_size = egui::vec2(107., 24.);
+            let columns = if ui.available_width() >= 438. { 2 } else { 1 };
+            let gap = ui.spacing().item_spacing.x;
+            let column_width = (ui.available_width() + gap) / columns as f32 - gap;
+            let key_size = egui::vec2((column_width - title_size.x - 46.).floor().max(44.), 24.);
+            let left =
+                egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+            for pair in actions.chunks(columns) {
+                ui.columns(columns, |cols| {
                     for (&action, col) in pair.iter().zip(cols) {
                         col.push_id(action, |ui| {
                             ui.horizontal(|ui| {
@@ -192,12 +201,14 @@ impl Editor {
                                     egui::RichText::new(action.title()).size(13.),
                                 );
                                 if ui
-                                    .allocate_ui_with_layout(
-                                        egui::vec2(107., 24.),
-                                        egui::Layout::left_to_right(egui::Align::Center),
-                                        |ui| ui.add(title),
-                                    )
+                                    .allocate_ui_with_layout(title_size, left, |ui| {
+                                        ui.set_width(title_size.x);
+                                        ui.style_mut().wrap_mode =
+                                            Some(egui::TextWrapMode::Truncate);
+                                        ui.add(title)
+                                    })
                                     .inner
+                                    .on_hover_text(action.title())
                                     .changed()
                                 {
                                     self.reset();
@@ -214,7 +225,10 @@ impl Editor {
                                         .selected(listening)
                                         .truncate();
                                 if ui
-                                    .add_sized([(ui.available_width() - 46.).max(44.), 24.], button)
+                                    .allocate_ui_with_layout(key_size, left, |ui| {
+                                        ui.add(button.min_size(key_size))
+                                    })
+                                    .inner
                                     .on_hover_text(format!("{label} · 单击修改，再次单击取消"))
                                     .clicked()
                                 {
@@ -261,5 +275,86 @@ impl Editor {
                 ui.weak("取消勾选只停用快捷键，菜单和按钮仍可使用。");
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcut_fields_have_fixed_left_edges_and_widths_in_both_sections() {
+        let ctx = egui::Context::default();
+        let mut editor = Editor::default();
+        let mut keys = Bindings::default();
+        let mut desktop = DesktopSettings::default();
+        keys.configure(
+            Duplicate,
+            Key::F10,
+            Modifiers::CTRL | Modifiers::ALT | Modifiers::SHIFT,
+            false,
+        )
+        .unwrap();
+        for width in [520., 640., 800.] {
+            let mut left = [None, None];
+            let mut field_width = None;
+            for (other, listen) in [(false, None), (true, None), (false, Some(Duplicate))] {
+                editor.other = other;
+                editor.listening = listen;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(width, 600.),
+                    )),
+                    ..Default::default()
+                };
+                let frame = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let prev = desktop;
+                        editor.ui(ui, &mut keys, &mut desktop, prev);
+                    });
+                });
+                let actions = if other {
+                    &Action::ALL[12..]
+                } else {
+                    &Action::ALL[..12]
+                };
+                for (i, &action) in actions.iter().enumerate() {
+                    let label = if Some(action) == listen {
+                        "请按键…".into()
+                    } else {
+                        keys.binding(action).chord.label()
+                    };
+                    let origin = frame
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("no key label: {label}"));
+                    let rect = frame
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Rect(r)
+                                if (r.rect.height() - 24.).abs() < 0.5
+                                    && r.rect.contains(origin) =>
+                            {
+                                Some(r.rect)
+                            }
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| panic!("no field: {label}"));
+                    let x = *left[i % 2].get_or_insert(rect.left());
+                    let w = *field_width.get_or_insert(rect.width());
+                    assert!(
+                        (rect.left() - x).abs() < 0.5 && (rect.width() - w).abs() < 0.5,
+                        "{label}: {rect:?}"
+                    );
+                    assert!((origin.x - x - 4.).abs() < 1., "{label}: {origin:?}");
+                }
+            }
+        }
     }
 }

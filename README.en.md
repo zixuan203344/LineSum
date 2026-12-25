@@ -6,13 +6,17 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
 
-## Download LineSum v0.1.6 for Windows x64
+## Download LineSum v0.1.7 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.6/LineSum-v0.1.6-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.6)
+**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.7/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.7/LineSum-v0.1.7-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.7)
 
 Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
 
-**Fixes in v0.1.6:** Pressing Enter immediately after typing a number or `---` no longer moves the input to the wrong line. Press Esc to dismiss completions and keep typing. This release also fixes selection-only searches, accidental double-clicks across different rows, and unit conversions involving variable names containing `转` or `换`.
+**New in v0.1.7:** Place `.ttf` or `.otf` files alongside `LineSum.exe` to use them without installing them. These fonts appear first in the font list. Search by filename or font name.
+
+Under **设置 → 常规 → 快捷键**, shortcut fields now have equal widths and align along the left edge of each column. They stay in place while you record or disable a shortcut. The scrollbar on the right of the outline no longer flashes when you bring up LineSum with `F8`. You can still scroll through long outlines.
+
+Press Esc to dismiss completions and keep typing. You can restrict searches to the current selection and use compact conversions with variable names containing `转` or `换`.
 
 Open **大纲** (Outline) on the title bar to jump between sections. New sections default to the local date, and the rename dialog lets you insert the date or time anywhere in the title.
 
@@ -126,7 +130,8 @@ In **输入与计算 → 自动格式**, turn on **自动换行** to wrap long e
 Under **外观** (Appearance):
 
 - **主题配色**: Pick one of six themes, toggle syntax highlighting and right-hand line numbers, or customize syntax colors. Color pickers normalize HEX with or without `#` (`abc` and `#aabbcc` become `#AABBCC`) and accept RGB (`12,34,56` or `rgb(12, 34, 56)`). Press Enter or leave the field to apply. Invalid input keeps the previous color.
-- **字体与行距**: Type a Chinese or English font name in a dropdown, then click a match or use the arrow keys and Enter. Set separate or unified number and Chinese fonts for both columns, and an independent UI font for menus, toolbars and settings. A monospace filter narrows the list. Hover over the size field and scroll for steps of one, or Ctrl+scroll for steps of five.
+- **字体与行距**: Set separate fonts for numbers and text (formerly labeled **中文字体**) in both columns, or use **统一设置** to share one font. Missing characters use a fallback font. The UI font for menus, toolbars and settings is independent. Hover over the size field and scroll for steps of one, or Ctrl+scroll for steps of five.
+- **Portable fonts**: LineSum scans for fonts in the background the first time you open the font list. It lists `.ttf` and `.otf` files from the executable’s folder first. Type a filename or font name, then click a match or use the arrow keys and Enter. **仅等宽字体** (monospace only) also filters these fonts. If you add files after opening the list, restart LineSum to pick them up.
 - **行样式与窗口**: Choose rules or row fills. Enable **分组变色** to tint the input column by section without changing the results. Adjust editor opacity and each theme’s soft shadow color, size and strength. Maximizing or going full screen hides the shadow.
 
 The remaining tabs cover input and calculation, result hover cards, a quick reference with copyable examples, and About. About links to [this version by zixuan203344](https://github.com/zixuan203344/LineSum) and the [original Facit by mangefox](https://github.com/mangefox/facit).
