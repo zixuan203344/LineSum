@@ -85,6 +85,22 @@ impl UiTest {
     }
 }
 #[test]
+fn a_thousand_voice_entries_insert_and_undo_as_one_edit() {
+    let mut t = UiTest::new("旧值\n7");
+    t.select(0, 2);
+    let line = vec!["52"; 1000].join("+");
+    t.app.insert_speech(&t.ctx, &line);
+    t.run(vec![], Modifiers::NONE);
+    assert_eq!(t.app.document, format!("{line}\n7"));
+    assert!(t.app.book.rows[0].calculated.is_some());
+    t.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(t.app.document, "旧值\n7");
+    t.app.book.locks.insert(0);
+    t.app.insert_speech(&t.ctx, "123");
+    assert_eq!(t.app.document, "旧值\n7");
+}
+
+#[test]
 fn starter_and_steady_state() {
     let mut t = UiTest::new(STARTER);
     for row in &t.app.book.rows {
@@ -1008,6 +1024,26 @@ fn constant_conflict_warns_only_for_edited_assignments_in_either_mode() {
     ] {
         assert!(crate::engine::constant_assignment(s).is_none(), "{s}");
     }
+}
+
+#[test]
+fn combined_main_window_routes_speech_and_ai_independently() {
+    let mut t = UiTest::new("52+26+856");
+    t.app.settings.ai.enabled = true;
+    // A cloud route without its required key fails before opening a device.
+    t.app.settings.speech = serde_json::from_str(r#"{"enabled":true,"route":"Cloud"}"#).unwrap();
+    let frame = t.frame(vec![], Modifiers::NONE);
+    let assistant = label_center(&frame, "AI 助手");
+    assert!(assistant.x < label_center(&frame, "ƒx  函数速查").x);
+    assert!(t.app.ai.is_none());
+    t.click(assistant);
+    assert!(t.app.ai.is_some());
+    t.key(Key::F9, Modifiers::NONE);
+    let frame = t.frame(vec![], Modifiers::NONE);
+    label_center(&frame, "请先在设置 → 语音填写百炼 API Key");
+    assert!(t.app.ai.is_some());
+    assert_eq!(t.app.document, "52+26+856");
+    assert_eq!(t.app.book.rows[0].labels, ["934"]);
 }
 
 #[test]

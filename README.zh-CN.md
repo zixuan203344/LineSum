@@ -1,14 +1,23 @@
 # 行算 · LineSum 即时计算器
 
-[返回首页](README.md) · [English](README.en.md)
+[项目首页](https://github.com/zixuan203344/LineSum) · [English](https://github.com/zixuan203344/LineSum/blob/main/README.en.md)
 
-## 下载与运行 · v0.1.8（Windows x64）
+## 下载与运行 · v0.1.9（Windows x64）
 
-**[下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum.exe)** · [下载 ZIP 压缩包](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum-v0.1.8-windows-x64.zip) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.8)
+**[下载完整 ZIP（推荐）](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum-v0.1.9-windows-x64.zip)** · [仅下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum.exe) · [发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.9)
 
-单文件版下载后直接运行；ZIP 版请先解压，再运行 `LineSum.exe`。建议将程序放在有写入权限的文件夹，方便在程序旁自动保存。更新前请备份已有的计算文档。
+解压到有写入权限的文件夹，运行 **LineSum.exe**。计算、语音输入和 AI 服务共用这一个主程序。后两项默认关闭，可以单独开启，也可以同时使用。
 
-**v0.1.8 更新**：免安装字体除放在 `LineSum.exe` 旁，还可放入同级的 `fonts` 或 `font` 文件夹。字体列表显示相对路径，便于区分同名字体。
+- **[语音输入](#语音输入)**：在「设置 → 语音」选择本地模型或在线接口。用底部话筒或 `F9` 开始和停止收音，核对后插入算式。
+- **[AI 服务](#ai-服务)**：在「设置 → AI 服务」配置模型。选中算式或定位到某行，点击底部「AI 助手」，核对内容后再发送。
+
+**首次使用离线语音请下载完整 ZIP**，保留 `speech` 子目录，识别组件由主程序按需启动，模型另行下载。单独下载 EXE 和应用内更新仅提供主程序。更新前请备份已有的计算文档。
+
+**快速导航**：[算式示例](#先试这几行) · [设置](#设置与窗口) · [文件管理](#文件列表与自动保存) · [分组与变量](#分段和变量) · [输入规则](#输入规则) · [快捷键](#核账与快捷键) · [语音输入](#语音输入) · [AI 服务](#ai-服务)
+
+### 安装与操作提示
+
+免安装字体除放在 `LineSum.exe` 旁，还可放入同级的 `fonts` 或 `font` 文件夹。字体列表显示相对路径，便于区分同名字体。
 
 「设置 → 常规 → 快捷键」中的两列应用快捷键录入框等宽，每列左边缘对齐，录制或禁用时位置不变。按 `F8` 唤起窗口时，分组大纲右侧的滚动条不再闪现。分组较多、内容超出可视区域时仍可滚动浏览。
 
@@ -62,7 +71,7 @@ Windows 下，程序运行期间图标常驻系统托盘。单击图标可恢复
 
 「输入与计算」管理实时计算、续算、补全、粘贴和格式；「外观」管理配色、字体与行样式；「悬浮卡」选择结果详情。「帮助」按任务分类，单击示例即可复制。「关于」列出版本、许可证、[本版作者 zixuan203344 的仓库](https://github.com/zixuan203344/LineSum)和[原项目 mangefox/Facit](https://github.com/mangefox/facit)。
 
-## 检查更新（Windows x64 开发版）
+## 检查更新（Windows x64）
 
 - 「设置 → 关于 → 检查更新」查询 LineSum 的 GitHub 最新正式版。可在「常规 → 启动与窗口」勾选「启动时自动检查更新」，默认关闭。启动检查延迟约 3 秒在后台执行，不上传笔记。
 - 检测到新版时，可查看更新说明，再点「下载并更新」。程序会核对发布文件的大小与 SHA-256，在程序目录中保留旧版 `.bak` 备份。更新完成后按 `Ctrl+Q` 退出，再打开 `LineSum.exe` 生效。
@@ -176,6 +185,7 @@ Windows 下，程序运行期间图标常驻系统托盘。单击图标可恢复
 | 操作 | 效果 |
 | --- | --- |
 | `Ctrl+D` | 将光标所在的完整一行复制到下一行，原有内容顺延。即使只选中行内几个字，也会复制整行，不占用剪贴板。 |
+| `F9` | 启用[语音输入](#语音输入)后在主窗口开始或停止收音。在「设置 → 语音」修改或禁用此快捷键。 |
 | `F2` | 重命名当前分隔行，也可使用分隔行的右键菜单。 |
 | `Enter` | 行内按光标拆行。行末提交并记录有效结果：下方已有空白行则移到其行首，否则插入空行，后续内容顺延。空行回车始终新增一行。开启“换行续算”后可向已有空白行或文末带入精确结果。 |
 | `Ctrl+F` | 查找、定位和替换。 |
@@ -192,6 +202,91 @@ Windows 下，程序运行期间图标常驻系统托盘。单击图标可恢复
 | `Ctrl+Q` | 在主窗口保存并退出，即使关闭按钮设为最小化也有效。 |
 
 工具栏“金额”可编辑金额、转换中文大小写、调节千分位和小数位并分别复制。历史面板中单击插入原算式，右键复制结果，可锁定或逐条删除。
+
+## 语音输入
+
+**语音输入默认关闭。** 在「设置 → 语音」启用，选择识别路线并按需配置模型或接口。首次使用建议先报三笔已知金额，核对结果后再录长单。
+
+### 开始、报数、复核
+
+1. 点击主窗口底部的麦克风，或在主窗口按 `F9` 开始。快捷键可在「设置 → 语音」修改。
+2. 说「**开始求和**」，再报「五十二，二十六，八百五十六」，也可以逐位报数「五二，二六，八五六」。每笔之间稍作停顿，预期算式为 `52+26+856`，结果为 **934**。停顿不会结束录音，可以继续报下一批。
+3. 说「**结束求和**」回到普通运算，麦克风仍在工作。再次点击麦克风或按 `F9` 才会停止录音。
+4. 等最后一段识别完，逐笔核对数字、正负号、小数点和单位。未编辑时可再次按 `F9` 继续这一批。可直接修改算式，确认后点击「**插入算式**」才会写入当前文档光标处、替换已选文本。退出程序前请先插入或复制，未确认的语音草稿只保存在内存中。
+
+普通模式下，以下说法可分别试用：
+
+| 说法 | 预期算式 | 结果 |
+| --- | --- | --- |
+| 左括号八加二右括号乘以三 | `(8+2)*3` | 30 |
+| 一百元乘以百分之十三 | `100元*13%` | 13 元 |
+| 一海里转米 | `1海里转米` | 1852 米 |
+
+口音、环境噪声和停顿会影响识别。相邻数字若被合并，可明确说「加」分隔；长单建议分批复核，避免漏项、重项。
+
+### 本地识别：任选一个模型
+
+完整解压 Windows ZIP 包，保持 `LineSum.exe` 和同目录下的 `speech\LineSumSpeech.exe` 及配套文件位置不变。两个模型均在本机处理语音，无需 API Key。
+
+| 模型 | 下载与用途 |
+| --- | --- |
+| [SenseVoice 中文多语种 INT8](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2) | 约 155 MB；多语种模型，行算按中文识别。 |
+| [Zipformer 中文 14M](https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23.tar.bz2) | 约 71 MB；仅需中文、希望减小下载量时可选。 |
+
+在「设置 → 语音」下载所选模型，默认保存到 `%LOCALAPPDATA%\LineSum\models`。也可用上表链接手动下载，完整解压后选择直接包含 `tokens.txt` 和 `.onnx` 文件的文件夹，不要选择压缩包或上一级目录。
+
+### 在线识别：二选一
+
+- **阿里云百炼**：选择百炼，模型填 `qwen3-asr-flash`，填写对应地域的 API Key。北京地域 [DashScope 同步接口](https://help.aliyun.com/zh/model-studio/qwen-asr-api-reference) 的完整地址为 `https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation`。其他地域请核对[服务域名](https://help.aliyun.com/zh/model-studio/base-url)。
+- **自定义兼容接口**：填写服务商提供的模型名和完整的 [multipart 转写地址](https://developers.openai.com/api/reference/resources/audio/subresources/transcriptions/methods/create/)，例如 `https://asr.example.com/v1/audio/transcriptions`（示例域名，请替换）。接口需接收 `file`、`model`，返回含 `text` 字段的 JSON。需要认证时填写 API Key。远端必须用 HTTPS，只有本机回环地址允许 HTTP，如 `http://localhost:8080/v1/audio/transcriptions`。
+
+两种在线方式都会将录音分段发送给所选服务，可能产生费用。API Key 仅本次运行有效，退出后需重新填写；请勿把密钥写进地址栏。
+
+### 四种路线与失败处理
+
+| 路线 | 录音送往哪里 |
+| --- | --- |
+| 仅本地 | 只在本机识别，不上传。涉及隐私的报数请选此项。 |
+| 仅在线 | 每段发给配置的在线接口，不切换至本地。 |
+| 本地优先 · 在线备用 | 本地出错或返回空文字时，**该段会自动发送到在线接口**，尝试一次。 |
+| 在线优先 · 本地备用 | 每段先发给在线接口，出错或返回空文字时再在本机尝试一次。 |
+
+混合路线需同时配置本地和在线识别。所有可用方式都失败时，程序会保留该段，录音中的后续片段仍会继续采集。可修改设置后按当前配置重试，或跳过该段并手动补录。重试和后续片段都会采用新设置。
+
+### 语音模型与运行库许可
+
+- 模型包：[k2-fsa/sherpa-onnx · asr-models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models)。[SenseVoiceSmall](https://huggingface.co/FunAudioLLM/SenseVoiceSmall) 来自阿里巴巴集团 FunAudioLLM / FunASR，见[模型许可 v1.1](https://github.com/QwenAudio/SenseVoice/blob/main/MODEL_LICENSE.md)。Zipformer 见[转换说明](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-transducer/zipformer-transducer-models.html)与[上游模型卡及许可](https://huggingface.co/marcoyang/sherpa-ncnn-streaming-zipformer-zh-14M-2023-02-23)。
+- 离线运行库：[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)（[Apache-2.0](https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE)）、[ONNX Runtime](https://github.com/microsoft/onnxruntime)（[MIT](https://github.com/microsoft/onnxruntime/blob/main/LICENSE)）。
+
+## AI 服务
+
+**AI 服务默认关闭。** 未启用时，不会创建 AI 工作线程、读取密钥或访问模型接口。普通计算、单位和变量补全始终由本地处理。AI 设置与笔记文本分开保存。
+
+### 第一次使用
+
+1. 进入 **设置 → AI 服务**，勾选「启用 AI 服务」。默认建立一份 DeepSeek 配置；「＋ 添加服务」可从 17 个预设或自定义 API 建立独立配置，支持同一平台的多个账号。
+2. 核对基础地址、地域和协议。在确认服务地址无误后填写自己的 API Key，选择「仅本次」或「存入系统」（Windows 凭据管理器）。如需更换地址，先清除该配置的密钥。关闭功能不删除系统凭据。
+3. 选择「获取模型」，或直接填写服务商提供的模型 / 接入点 ID。模板中的模型 ID 是起点，不代表账号一定有权限。部分服务不提供模型列表。「测试连接」会向选中的模型发送一条简短测试消息，不含笔记，可能产生少量费用。
+4. 「设为默认」指定默认服务；「模型分配」可为每项功能分别指定服务和模型。选择「跟随默认服务」使用默认账号；模型 ID 留空时沿用对应服务的默认模型。「提示词」可为每个任务保存补充说明，请勿在此填写密钥。
+5. 回到编辑区，选中文字后右键点击「AI 助手」，或点击底栏同名按钮。未选中时预填当前行。核对目标服务、模型、文字和附件，再点击「发送」。可取消请求。若服务不支持流式输出，请关闭「请求选项 → 流式显示结果」。
+
+### 任务与数据
+
+- 文字转算式、算式纠错、解释算式、数学推导、转为 LaTeX、LaTeX 转算式、图片识别、表格提取、文档分析、问答、自定义任务可分别路由。例如普通计算用 DeepSeek，纠错用 GLM，长文本分析用 Kimi，图片识别用支持图片的 GPT 或 Gemini 模型。
+- 文档分析处理预览框中的文本，不会自动读取整份笔记。附件需手动选择，支持 PNG、JPEG、WebP，单图不超过 6 MiB，按原文件发送。文本和指令总计不超过 128 KiB。不同模型的输入限制可能更低。
+- 每次均为独立请求，不会自动带上其他行、历史问答或其他附件。需要上文变量时请一并选中。发送后内容将交给所选服务商处理；取消本地等待无法撤回已经发送的数据。
+- 回复可能有误。先核对文字和数字，选择「复制结果」「插入下方」或「替换原文」。写入后可撤销。原文改变、已切换文件或涉及锁定行时，请重新选择或复制结果。AI 不会执行工具或自动修改笔记。
+
+### 内置接口
+
+| 接口类型 | 服务预设 |
+| --- | --- |
+| OpenAI 兼容 Chat Completions | DeepSeek、智谱 GLM、Kimi、通义千问、豆包、MiniMax、腾讯混元、百度千帆、Mistral、Cohere、硅基流动、OpenRouter、Groq |
+| OpenAI Responses | OpenAI、Grok |
+| Anthropic Messages | Claude |
+| Google Gemini 原生 | Gemini |
+
+自定义接口填基础地址，不含具体的请求路径、密钥或查询参数。程序按协议追加对应路径。仅本机回环地址可使用 HTTP 和空密钥，例如在本机模型服务已启动时，可填 `http://127.0.0.1:1234/v1` 和服务提供的模型 ID。远程地址需要 HTTPS；不会跟随重定向转发密钥。服务商费用、模型权限及具体协议能力以各平台为准。
 
 ## 与需求清单的差异及验证范围
 

@@ -20,6 +20,7 @@ use std::{
 };
 
 mod actions;
+mod ai;
 mod datetime;
 mod duplicate;
 mod files;
@@ -61,10 +62,12 @@ pub(crate) struct Settings {
     close_minimizes: bool,
     silent_start: bool,
     update_on_start: bool,
+    ai: ai::Settings,
     opacity: u8,
     pub(crate) appearance: Appearance,
     hover: HoverSettings,
     desktop: DesktopSettings,
+    speech: crate::speech::Settings,
     pub(crate) shortcuts: shortcuts::Bindings,
 }
 
@@ -87,10 +90,12 @@ impl Default for Settings {
             close_minimizes: false,
             silent_start: false,
             update_on_start: false,
+            ai: Default::default(),
             opacity: 100,
             appearance: Appearance::default(),
             hover: HoverSettings::default(),
             desktop: DesktopSettings::default(),
+            speech: Default::default(),
             shortcuts: Default::default(),
         }
     }
@@ -148,8 +153,10 @@ pub struct NotebookApp {
     pub(crate) settings: Settings,
     pub(crate) pending: Option<Command>,
     pub(crate) show_settings: bool,
+    ai: Option<Box<ai::State>>,
     settings_viewport: Option<egui::ViewportBuilder>,
     shortcut_editor: shortcuts::Editor,
+    speech: crate::speech::Speech,
     quit_requested: bool,
     startup: crate::startup::Startup,
     updater: crate::update::Updater,
@@ -191,6 +198,32 @@ impl Default for NotebookApp {
 }
 
 impl NotebookApp {
+    fn toggle_speech(&mut self, ctx: &egui::Context) {
+        self.speech.toggle(ctx, &self.settings.speech);
+    }
+
+    fn speech_window(&mut self, ctx: &egui::Context) {
+        if let Some(text) = self.speech.review(ctx, &self.settings.speech) {
+            self.insert_speech(ctx, &text);
+        }
+    }
+
+    fn insert_speech(&mut self, ctx: &egui::Context, text: &str) {
+        let first = self.book.index(self.selection.start);
+        let last = self.book.index(self.selection.end);
+        if self.ime || self.book.locks.range(first..=last).next().is_some() {
+            self.set_status("请先结束输入法编辑并选择未锁定的行");
+            return;
+        }
+        self.checkpoint(ctx);
+        self.replace(ctx, self.selection.clone(), text);
+        self.checkpoint(ctx);
+        self.speech.inserted();
+        self.candidates.clear();
+        self.focus_editor = true;
+        self.scroll_to_cursor = true;
+    }
+
     fn from_document(document: String, settings: Settings) -> Self {
         let mut book = Notebook::default();
         book.configure(settings.angle, settings.radix, settings.precision);
@@ -211,8 +244,10 @@ impl NotebookApp {
             constant_alert: None,
             pending: None,
             show_settings: false,
+            ai: None,
             settings_viewport: None,
             shortcut_editor: Default::default(),
+            speech: Default::default(),
             quit_requested: false,
             startup: Default::default(),
             updater: Default::default(),
@@ -296,6 +331,9 @@ impl NotebookApp {
             self.set_cursor(ctx, self.caret.min(self.book.chars));
             return false;
         };
+        if let Some(ai) = &mut self.ai {
+            ai.document_changed();
+        }
         // Check only changed lines, including a pasted block. Do not replay
         // old diagnostics when a dependency further up the page changes.
         if !self.ime {
@@ -474,6 +512,7 @@ impl eframe::App for NotebookApp {
             }
         }
         self.updater.poll(ctx, self.settings.update_on_start);
+        self.speech.poll(ctx);
         let theme = self.settings.appearance.theme();
         if self.theme != Some(theme) {
             theme.apply(ctx);
@@ -604,6 +643,10 @@ impl eframe::App for NotebookApp {
             });
         paint_title_bar_separator(ctx, bottom, body);
         self.windows(ctx);
+        if self.ai.is_some() {
+            self.ai_window(ctx);
+        }
+        self.speech_window(ctx);
         self.group_window(ctx);
         self.search_window(ctx);
         self.file_dialogs(ctx);

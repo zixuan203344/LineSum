@@ -102,6 +102,7 @@ fn parse_release(data: &[u8], current: &str) -> Result<Option<Release>, String> 
 enum Source<'a> {
     Latest,
     Asset(&'a str),
+    SpeechModel(&'static str),
 }
 
 impl Source<'_> {
@@ -115,8 +116,26 @@ impl Source<'_> {
                 "github.com".into(),
                 format!("/zixuan203344/LineSum/releases/download/{tag}/LineSum.exe"),
             ),
+            Self::SpeechModel(name) => (
+                "github.com".into(),
+                format!("/k2-fsa/sherpa-onnx/releases/download/asr-models/{name}.tar.bz2"),
+            ),
         }
     }
+}
+
+// Share transport and the redirect allowlist, not the executable installer.
+pub(crate) fn fetch_speech_model(
+    name: &'static str,
+    limit: usize,
+    chunk: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    if !name.starts_with("sherpa-onnx-")
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("语音模型资源名无效".into());
+    }
+    http::get(Source::SpeechModel(name), limit, chunk)
 }
 
 #[cfg(any(windows, test))]
@@ -145,7 +164,11 @@ mod http {
         _: impl FnMut(&[u8]) -> Result<(), String>,
     ) -> Result<(), String> {
         let _ = src.endpoint();
-        Err("当前系统请前往 GitHub 发布页查看新版。".into())
+        if matches!(src, Source::SpeechModel(_)) {
+            Err("当前系统请手动下载模型并选择解压后的文件夹。".into())
+        } else {
+            Err("当前系统请前往 GitHub 发布页查看新版。".into())
+        }
     }
 }
 

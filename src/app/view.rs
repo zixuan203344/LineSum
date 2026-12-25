@@ -369,6 +369,10 @@ impl NotebookApp {
                         }
                     }
                     ui.separator();
+                    if self.settings.ai.enabled && ui.button("AI 助手…").clicked() {
+                        self.open_ai();
+                        ui.close_menu();
+                    }
                     if ui.button("设置").clicked() {
                         self.open_settings(&ctx);
                         ui.close_menu();

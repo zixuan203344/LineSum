@@ -10,16 +10,20 @@ enum SettingsTab {
     Input,
     Appearance,
     Hover,
+    Speech,
+    Ai,
     Help,
     About,
 }
 
 impl SettingsTab {
-    const ALL: [(Self, &'static str); 6] = [
+    const ALL: [(Self, &'static str); 8] = [
         (Self::General, "常规"),
         (Self::Input, "输入与计算"),
         (Self::Appearance, "外观"),
         (Self::Hover, "悬浮卡"),
+        (Self::Speech, "语音"),
+        (Self::Ai, "AI 服务"),
         (Self::Help, "帮助"),
         (Self::About, "关于"),
     ];
@@ -418,6 +422,26 @@ impl NotebookApp {
                             self.candidates.clear();
                         }
                         ui.separator();
+                        if self.settings.ai.enabled {
+                            if ui
+                                .button("AI 助手")
+                                .on_hover_text("预览选区或当前行，确认发送后才会联网")
+                                .clicked()
+                            {
+                                self.open_ai();
+                            }
+                            ui.separator();
+                        }
+                        if self.settings.speech.enabled {
+                            let hint = self
+                                .settings
+                                .shortcuts
+                                .hint("开始 / 停止语音输入", Hot::Speech);
+                            if self.speech.footer(ui, &hint) {
+                                self.toggle_speech(ctx);
+                            }
+                            ui.separator();
+                        }
                         let message = if let Some((name, _)) = &self.constant_alert {
                             format!("「{name}」是常量，请更换变量名")
                         } else if let Some(preview) = &self.preview {
@@ -598,8 +622,16 @@ impl NotebookApp {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             let count = SettingsTab::ALL.len() as f32;
-            let width = (ui.available_width() - (count - 1.) * 4.) / count;
+            let available = ui.available_width() - (count - 1.) * 4.;
+            let input_width = (available / count).max(90.);
+            let other_width = (available - input_width) / (count - 1.);
+            ui.spacing_mut().button_padding.x = 4.;
             for (page, label) in SettingsTab::ALL {
+                let width = if page == SettingsTab::Input {
+                    input_width
+                } else {
+                    other_width
+                };
                 if ui
                     .add_sized([width, 28.], egui::SelectableLabel::new(tab == page, label))
                     .clicked()
@@ -626,7 +658,9 @@ impl NotebookApp {
             }
             _ => id,
         };
-        if tab != SettingsTab::General || general != GeneralPage::Shortcuts {
+        if tab != SettingsTab::Speech
+            && (tab != SettingsTab::General || general != GeneralPage::Shortcuts)
+        {
             self.shortcut_editor.reset();
         }
         let scroll = egui::ScrollArea::vertical()
@@ -672,6 +706,12 @@ impl NotebookApp {
                     s.hover.settings_ui(ui);
                 }
                 SettingsTab::General => self.general_settings(ui, general),
+                SettingsTab::Speech => {
+                    self.speech.settings_ui(ui,&mut s.speech, |ui| {
+                        self.shortcut_editor.speech_ui(ui,&mut s.shortcuts,&s.desktop);
+                    });
+                }
+                SettingsTab::Ai => ai::settings_ui(ui, &mut s.ai, &mut self.ai),
                 SettingsTab::Help => input_help(ui, help, &s.shortcuts),
                 SettingsTab::About => about(ui, &mut self.updater),
             }

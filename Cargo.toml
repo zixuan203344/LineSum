@@ -1,6 +1,6 @@
 [package]
 name = "linesum"
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 description = "行算 · A native line-by-line calculation notebook"
 license = "MIT"
@@ -16,6 +16,10 @@ embed-resource = "3.0.12"
 ico = "0.5"
 
 [dependencies]
+base64 = "0.21.7"
+url = "2.5.8"
+tar = "0.4"
+bzip2 = "0.6"
 eframe = { version = "0.31", features = ["persistence"] }
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
@@ -43,7 +47,9 @@ raw-window-handle = "0.6.2"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
     "Win32_Security",
+    "Win32_Security_Credentials",
     "Win32_Networking_WinHttp",
     "Win32_System_SystemInformation",
     "Win32_System_Threading",

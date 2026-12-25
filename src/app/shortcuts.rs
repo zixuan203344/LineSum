@@ -111,6 +111,7 @@ shortcuts! {
     AssignZ: "赋值 Z", Z, true, true;
     Close: "关闭弹窗", Escape, false, false;
     Quit: "保存退出", Q, true, false;
+    Speech: "语音快捷键", F9, false, false;
 }
 use Action::*;
 
@@ -120,13 +121,13 @@ fn each_shortcut_can_be_rebound_disabled_and_restored_independently() {
     for &action in Action::ALL {
         let scope = action.scope();
         let default = action.default_key();
-        let custom = Chord::new(Key::F9, false, false);
+        let custom = Chord::new(Key::F10, false, false);
         assert_eq!(keys.lookup(default, scope), Some(action));
-        keys.configure(action, Key::F9, Modifiers::NONE, true)
+        keys.configure(action, Key::F10, Modifiers::NONE, true)
             .unwrap();
         assert_eq!(keys.lookup(default, scope), None);
         assert_eq!(keys.lookup(custom, scope), Some(action));
-        keys.configure(action, Key::F9, Modifiers::NONE, false)
+        keys.configure(action, Key::F10, Modifiers::NONE, false)
             .unwrap();
         assert_eq!(keys.lookup(custom, scope), None);
         assert!(keys.label(action).is_empty());
@@ -152,7 +153,7 @@ enum Scope {
 impl Action {
     fn scope(self) -> Scope {
         match self {
-            Find | Files | Quit | Close => Scope::Main,
+            Find | Files | Quit | Close | Speech => Scope::Main,
             Previous | Next => Scope::Search,
             _ => Scope::Editor,
         }
@@ -191,7 +192,13 @@ impl Bindings {
             .get(&action)
             .copied()
             .unwrap_or_else(|| Binding {
-                enabled: true,
+                // Never take F9 away from a shortcut customized in a
+                // version that predates the speech feature.
+                enabled: action != Speech
+                    || !self
+                        .overrides
+                        .values()
+                        .any(|binding| binding.enabled && binding.chord == Speech.default_key()),
                 chord: action.default_key(),
             })
     }
@@ -306,7 +313,18 @@ impl NotebookApp {
                     }
                     return true;
                 };
+                if action == Speech && !self.settings.speech.enabled {
+                    return true;
+                }
                 suppress_text = chord.alt;
+                // Holding the key should not immediately stop the recording
+                // just started, nor should capturing a binding invoke it.
+                if action == Speech
+                    && (self.shortcut_editor.recording()
+                        || matches!(e, Event::Key { repeat: true, .. }))
+                {
+                    return false;
+                }
                 if action == DeleteLine && !self.whole_lines_selected() {
                     return chord == DeleteLine.default_key();
                 }
@@ -339,6 +357,7 @@ impl NotebookApp {
         self.candidates.clear();
         match action {
             Quit => return true,
+            Speech => self.toggle_speech(ctx),
             Files => self.toggle_files(ctx),
             Find => self.open_search(ctx),
             Complete => self.suggest(true),

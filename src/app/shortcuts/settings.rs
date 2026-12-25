@@ -6,6 +6,17 @@ pub(in crate::app) struct Editor {
     listening: Option<Action>,
     message: Option<String>,
     other: bool,
+    speech_page: bool,
+}
+
+// Speech lives in its own settings tab. Keep both general panels the same
+// height when more dedicated shortcuts are added after it.
+fn general_actions(other: bool) -> &'static [Action] {
+    if other {
+        &Action::ALL[Find as usize..Speech as usize]
+    } else {
+        &Action::ALL[..Find as usize]
+    }
 }
 
 impl Bindings {
@@ -141,6 +152,109 @@ impl Editor {
         }
     }
 
+    fn switch_page(&mut self, speech: bool) {
+        if self.speech_page != speech {
+            self.reset();
+            self.speech_page = speech;
+        }
+    }
+
+    pub(in crate::app) fn speech_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        keys: &mut Bindings,
+        desktop: &DesktopSettings,
+    ) {
+        self.switch_page(true);
+        let title_size = egui::vec2(107., 24.);
+        let key_size = egui::vec2(
+            (ui.available_width() - title_size.x - 46.).clamp(44., 155.),
+            24.,
+        );
+        self.key_field(ui, keys, desktop, Speech, title_size, key_size);
+        if let Some(message) = &self.message {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
+    }
+
+    fn key_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        keys: &mut Bindings,
+        desktop: &DesktopSettings,
+        action: Action,
+        title_size: egui::Vec2,
+        key_size: egui::Vec2,
+    ) {
+        let left =
+            egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
+        ui.push_id(action, |ui| {
+            ui.horizontal(|ui| {
+                let mut b = keys.binding(action);
+                ui.spacing_mut().button_padding.x = 4.;
+                ui.spacing_mut().item_spacing.x = 4.;
+                let title = egui::Checkbox::new(
+                    &mut b.enabled,
+                    egui::RichText::new(action.title()).size(13.),
+                );
+                if ui
+                    .allocate_ui_with_layout(title_size, left, |ui| {
+                        ui.set_width(title_size.x);
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                        ui.add(title)
+                    })
+                    .inner
+                    .on_hover_text(action.title())
+                    .changed()
+                {
+                    self.reset();
+                    self.message = keys.set(action, b, desktop).err();
+                }
+                let listening = self.listening == Some(action);
+                let label = if listening {
+                    "请按键…".into()
+                } else {
+                    b.chord.label()
+                };
+                let button = egui::Button::new(egui::RichText::new(&label).size(13.))
+                    .selected(listening)
+                    .truncate();
+                if ui
+                    .allocate_ui_with_layout(key_size, left, |ui| ui.add(button.min_size(key_size)))
+                    .inner
+                    .on_hover_text(format!("{label} · 单击修改，再次单击取消"))
+                    .clicked()
+                {
+                    self.reset();
+                    if !listening {
+                        self.listening = Some(action);
+                    }
+                }
+                let default = action.default_key();
+                if ui
+                    .add_enabled(
+                        b.chord != default || !b.enabled,
+                        egui::Button::new(egui::RichText::new("默认").size(12.)).small(),
+                    )
+                    .on_hover_text(format!("恢复 {} 并启用", default.label()))
+                    .clicked()
+                {
+                    self.reset();
+                    self.message = keys
+                        .set(
+                            action,
+                            Binding {
+                                enabled: true,
+                                chord: default,
+                            },
+                            desktop,
+                        )
+                        .err();
+                }
+            });
+        });
+    }
+
     pub(in crate::app) fn ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -148,6 +262,7 @@ impl Editor {
         desktop: &mut DesktopSettings,
         previous: DesktopSettings,
     ) {
+        self.switch_page(false);
         if previous != *desktop {
             self.reset();
             if let Some(global) = desktop.active_hotkey()
@@ -174,11 +289,7 @@ impl Editor {
                 ui.separator();
                 ui.weak("单击按键修改，Esc 取消");
             });
-            let actions = if self.other {
-                &Action::ALL[12..]
-            } else {
-                &Action::ALL[..12]
-            };
+            let actions = general_actions(self.other);
             // allocate_ui_with_layout alone shrinks to the checkbox text.
             // Reserve the same label, key and reset slots across both pages.
             let title_size = egui::vec2(107., 24.);
@@ -186,81 +297,10 @@ impl Editor {
             let gap = ui.spacing().item_spacing.x;
             let column_width = (ui.available_width() + gap) / columns as f32 - gap;
             let key_size = egui::vec2((column_width - title_size.x - 46.).floor().max(44.), 24.);
-            let left =
-                egui::Layout::left_to_right(egui::Align::Center).with_main_align(egui::Align::Min);
             for pair in actions.chunks(columns) {
                 ui.columns(columns, |cols| {
                     for (&action, col) in pair.iter().zip(cols) {
-                        col.push_id(action, |ui| {
-                            ui.horizontal(|ui| {
-                                let mut b = keys.binding(action);
-                                ui.spacing_mut().button_padding.x = 4.;
-                                ui.spacing_mut().item_spacing.x = 4.;
-                                let title = egui::Checkbox::new(
-                                    &mut b.enabled,
-                                    egui::RichText::new(action.title()).size(13.),
-                                );
-                                if ui
-                                    .allocate_ui_with_layout(title_size, left, |ui| {
-                                        ui.set_width(title_size.x);
-                                        ui.style_mut().wrap_mode =
-                                            Some(egui::TextWrapMode::Truncate);
-                                        ui.add(title)
-                                    })
-                                    .inner
-                                    .on_hover_text(action.title())
-                                    .changed()
-                                {
-                                    self.reset();
-                                    self.message = keys.set(action, b, desktop).err();
-                                }
-                                let listening = self.listening == Some(action);
-                                let label = if listening {
-                                    "请按键…".into()
-                                } else {
-                                    b.chord.label()
-                                };
-                                let button =
-                                    egui::Button::new(egui::RichText::new(&label).size(13.))
-                                        .selected(listening)
-                                        .truncate();
-                                if ui
-                                    .allocate_ui_with_layout(key_size, left, |ui| {
-                                        ui.add(button.min_size(key_size))
-                                    })
-                                    .inner
-                                    .on_hover_text(format!("{label} · 单击修改，再次单击取消"))
-                                    .clicked()
-                                {
-                                    self.reset();
-                                    if !listening {
-                                        self.listening = Some(action);
-                                    }
-                                }
-                                let default = action.default_key();
-                                if ui
-                                    .add_enabled(
-                                        b.chord != default || !b.enabled,
-                                        egui::Button::new(egui::RichText::new("默认").size(12.))
-                                            .small(),
-                                    )
-                                    .on_hover_text(format!("恢复 {} 并启用", default.label()))
-                                    .clicked()
-                                {
-                                    self.reset();
-                                    self.message = keys
-                                        .set(
-                                            action,
-                                            Binding {
-                                                enabled: true,
-                                                chord: default,
-                                            },
-                                            desktop,
-                                        )
-                                        .err();
-                                }
-                            });
-                        });
+                        self.key_field(col, keys, desktop, action, title_size, key_size);
                     }
                 });
             }
@@ -281,6 +321,87 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_binding_has_main_window_scope_and_preserves_older_f9_customizations() {
+        let mut keys = Bindings::default();
+        let f9 = Speech.default_key();
+        assert_eq!(keys.label(Speech), "F9");
+        for scope in [Scope::Main, Scope::Editor, Scope::Search] {
+            assert_eq!(keys.lookup(f9, scope), Some(Speech));
+        }
+        assert!(!general_actions(true).contains(&Speech));
+        assert!(!general_actions(false).contains(&Speech));
+        // Simulate saved settings from before Speech was an action.
+        keys.overrides.insert(
+            Duplicate,
+            Binding {
+                enabled: true,
+                chord: f9,
+            },
+        );
+        assert_eq!(keys.lookup(f9, Scope::Editor), Some(Duplicate));
+        assert_eq!(keys.lookup(f9, Scope::Main), None);
+        assert_eq!(keys.label(Speech), "");
+        keys.configure(Speech, Key::F11, Modifiers::NONE, true)
+            .unwrap();
+        assert_eq!(keys.label(Speech), "F11");
+        assert_eq!(keys.label(Duplicate), "F9");
+    }
+
+    #[test]
+    fn disabled_speech_does_not_consume_its_key_or_the_typed_character() {
+        let mut app = NotebookApp::from_document("1".into(), Default::default());
+        app.settings.speech.enabled = false;
+        let ctx = egui::Context::default();
+        for (key, mods) in [(Key::F9, Modifiers::NONE), (Key::J, Modifiers::ALT)] {
+            app.settings
+                .shortcuts
+                .configure(Speech, key, mods, true)
+                .unwrap();
+            let events = vec![pressed(key, mods), Event::Text("j".into())];
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert!(!app.route_shortcuts(ctx));
+                    assert!(ctx.input(|i| i.key_pressed(key)));
+                    assert!(ctx.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(_)))));
+                },
+            );
+        }
+    }
+
+    #[test]
+    fn speech_recorder_uses_existing_conflict_rules_and_does_not_replay_keys() {
+        let ctx = egui::Context::default();
+        let mut keys = Bindings::default();
+        let desktop = DesktopSettings::default();
+        let mut editor = Editor::default();
+        editor.switch_page(true);
+        editor.listening = Some(Speech);
+        for key in [Key::F2, Key::F11] {
+            let input = egui::RawInput {
+                events: vec![pressed(key, Modifiers::NONE)],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                editor.capture(ctx, &mut keys, &desktop);
+                assert!(!ctx.input(|i| i.key_pressed(key)));
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    editor.speech_ui(ui, &mut keys, &desktop);
+                });
+            });
+            assert_eq!(editor.recording(), key == Key::F2);
+        }
+        assert_eq!(keys.label(Speech), "F11");
+        assert_eq!(keys.label(RenameGroup), "F2");
+        editor.listening = Some(Speech);
+        editor.switch_page(false);
+        assert!(!editor.recording());
+    }
 
     #[test]
     fn shortcut_fields_have_fixed_left_edges_and_widths_in_both_sections() {
@@ -314,11 +435,7 @@ mod tests {
                         editor.ui(ui, &mut keys, &mut desktop, prev);
                     });
                 });
-                let actions = if other {
-                    &Action::ALL[12..]
-                } else {
-                    &Action::ALL[..12]
-                };
+                let actions = general_actions(other);
                 for (i, &action) in actions.iter().enumerate() {
                     let label = if Some(action) == listen {
                         "请按键…".into()

@@ -13,6 +13,7 @@ mod math;
 mod notebook;
 mod radix;
 mod shadow;
+mod speech;
 mod startup;
 mod syntax;
 mod tex;

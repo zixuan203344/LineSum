@@ -1,0 +1,19 @@
+[package]
+name = "linesum-speech"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[[bin]]
+name = "LineSumSpeech"
+path = "src/main.rs"
+
+[dependencies]
+sherpa-onnx = "=2.0.4"
+serde_json = "1"
+
+[profile.release]
+strip = true

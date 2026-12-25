@@ -4,15 +4,22 @@
 
 LineSum is a native calculation notebook inspired by Numi. Write calculations as text on the left and see the results update on the right. The interface is in Simplified Chinese. You can use English expressions, mix Chinese and English units, and open existing text documents.
 
-It is built with Rust and [egui](https://github.com/emilk/egui). There is no Electron, embedded browser, account, cloud service, or telemetry.
+It is built with Rust and [egui](https://github.com/emilk/egui). Ordinary calculations run locally without an account or internet connection. Speech input and AI services are optional and off by default.
 
-## Download LineSum v0.1.8 for Windows x64
+## Download LineSum v0.1.9 for Windows x64
 
-**[Download LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum.exe)** · [Download ZIP](https://github.com/zixuan203344/LineSum/releases/download/v0.1.8/LineSum-v0.1.8-windows-x64.zip) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.8)
+**[Download the complete ZIP (recommended)](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum-v0.1.9-windows-x64.zip)** · [Download LineSum.exe only](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum.exe) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.9)
 
-Choose one download. Run the executable directly, or extract the ZIP first and open `LineSum.exe`. No installation is required.
+Extract the ZIP and run **LineSum.exe**. The standalone download and in-app updater provide only the main program, including online speech and AI support. For offline dictation, use the complete ZIP and keep the `speech` folder beside the main executable. LineSum starts the recognition worker as needed. Models are downloaded separately.
 
-**New in v0.1.8:** Portable `.ttf` and `.otf` files can now live in a `fonts` or `font` folder beside `LineSum.exe`. The font list shows relative paths so you can distinguish fonts with the same name.
+### New in v0.1.9
+
+- **[Speech input](README.zh-CN.md#语音输入):** Enable **设置 → 语音** and press `F9` or click the microphone to start or stop recording. Dictate numbers in Chinese, pause between entries, then review and insert the expression. Choose local or online recognition, or set a fallback. Select **仅本地离线** to keep all audio on your device.
+- **[AI services](README.zh-CN.md#ai-服务):** Configure a provider in **设置 → AI 服务**. Open **AI 助手** to preview and send the current line or selection for explanation, correction or conversion into an expression. Review the response before writing it back.
+
+### Everyday use
+
+Portable `.ttf` and `.otf` files can live in a `fonts` or `font` folder beside `LineSum.exe`. The font list shows relative paths so you can distinguish fonts with the same name.
 
 Under **设置 → 常规 → 快捷键**, shortcut fields now have equal widths and align along the left edge of each column. They stay in place while you record or disable a shortcut. The scrollbar on the right of the outline no longer flashes when you bring up LineSum with `F8`. You can still scroll through long outlines.
 
@@ -174,10 +181,11 @@ The window widens when you open a sidebar and returns to its previous width when
 
 ## Keyboard shortcuts
 
-This guide uses the default key bindings. In **设置 → 常规 → 快捷键**, you can change a binding or restore its default. If a shortcut is already in use, LineSum flags the conflict. Standard text commands such as cut and paste keep their usual shortcuts.
+This guide uses the default key bindings. Change the dictation shortcut under **设置 → 语音**. For other shortcuts, use **设置 → 常规 → 快捷键**. If a shortcut is already in use, LineSum flags the conflict. Standard text commands such as cut and paste keep their usual shortcuts.
 
 | Shortcut | Action |
 | --- | --- |
+| `F9` | Start or stop dictation when speech input is enabled |
 | `Ctrl+D` | Insert a duplicate below the current line, even with only part of the line selected. The clipboard stays unchanged. |
 | `F2` | Rename the focused divider |
 | `Ctrl+Shift+F` | Show or hide the file list |
@@ -203,7 +211,7 @@ Install the current stable Rust toolchain, then run:
 cargo run --release
 ```
 
-Windows MSVC builds statically link the C runtime through [`.cargo/config.toml`](.cargo/config.toml).
+Windows MSVC builds statically link the C runtime through [`.cargo/config.toml`](.cargo/config.toml). For offline dictation, also [build the speech worker](speech-engine/README.md).
 
 ## Quality checks
 

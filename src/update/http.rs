@@ -1,4 +1,4 @@
-//! Blocking WinHTTP is used only by the update worker. Keep system proxy,
+//! Blocking WinHTTP is used only by background workers. Keep system proxy,
 //! TLS and certificate validation, and follow only GitHub HTTPS asset hops.
 use super::{Source, trusted_redirect};
 use std::{
@@ -55,10 +55,10 @@ pub(super) fn get(
         "Accept: application/octet-stream\r\n"
     });
     let started = Instant::now();
-    let timeout = Duration::from_secs(if matches!(source, Source::Latest) {
-        25
-    } else {
-        300
+    let timeout = Duration::from_secs(match source {
+        Source::Latest => 25,
+        Source::Asset(_) => 300,
+        Source::SpeechModel(_) => 1_800,
     });
     // SAFETY: no callback is installed. The session, connection and request
     // outlive all calls using them. All UTF-16 strings are NUL-terminated and
@@ -73,6 +73,9 @@ pub(super) fn get(
         ))?;
         received(WinHttpSetTimeouts(session.0, 5_000, 8_000, 10_000, 15_000))?;
         for _ in 0..4 {
+            if matches!(source, Source::SpeechModel(_)) {
+                chunk(&[])?; // Check cancellation before each redirect.
+            }
             let conn = Handle::new(WinHttpConnect(session.0, wide(&host).as_ptr(), 443, 0))?;
             let request = Handle::new(WinHttpOpenRequest(
                 conn.0,
@@ -112,7 +115,7 @@ pub(super) fn get(
             ))?;
             match code {
                 200 => {}
-                301 | 302 | 303 | 307 | 308 if matches!(source, Source::Asset(_)) => {
+                301 | 302 | 303 | 307 | 308 if !matches!(source, Source::Latest) => {
                     let mut location = vec![0u16; 8192];
                     let mut n = (2 * location.len()) as u32;
                     received(WinHttpQueryHeaders(
@@ -126,10 +129,13 @@ pub(super) fn get(
                     let value = String::from_utf16(&location[..n as usize / 2])
                         .map_err(|_| "无效的下载地址")?;
                     (host, path) =
-                        trusted_redirect(&value).ok_or("更新地址不是受信任的 GitHub 下载地址。")?;
+                        trusted_redirect(&value).ok_or("不是受信任的 GitHub 下载地址。")?;
                     continue;
                 }
                 403 | 429 => return Err("GitHub 暂时限制了访问，请稍后重试。".into()),
+                404 if matches!(source, Source::SpeechModel(_)) => {
+                    return Err("GitHub 未找到对应的语音模型文件。".into());
+                }
                 404 => return Err("没有找到对应的 GitHub 正式版本或安装文件。".into()),
                 _ => return Err(format!("GitHub 请求失败（HTTP {code}），请稍后重试。")),
             }
@@ -151,7 +157,7 @@ pub(super) fn get(
                 }
                 count += read as usize;
                 if count > limit {
-                    return Err("更新响应超过允许的大小，已停止。".into());
+                    return Err("下载内容超过允许的大小，已停止。".into());
                 }
                 chunk(&buffer[..read as usize])?;
             }
