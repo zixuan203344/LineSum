@@ -135,6 +135,11 @@ fn entry(ui: &mut Ui, appearance: &Appearance, record: &Record, index: usize) ->
         let mut job = egui::text::LayoutJob::simple_singleline(text.clone(), font.clone(), color);
         job.wrap = egui::text::TextWrapping::truncate_at_width((right - left).max(1.));
         appearance.fonts.style_job(&mut job);
+        appearance.fonts.style_sizes(
+            &mut job,
+            font.size,
+            font.size + appearance.text_size() - appearance.font_size(),
+        );
         let galley = painter.layout_job(job);
         clipped |= galley.elided;
         let start = if align_right {

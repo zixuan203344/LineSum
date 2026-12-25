@@ -1,4 +1,4 @@
-//! An editable font picker. Only an open picker touches the shared catalogue;
+//! An editable font picker. Only an engaged picker touches the shared catalogue;
 //! the selected face and the in-progress search string are kept independent.
 use super::{Role, catalogue};
 use crate::font_list::{Face, search_key};
@@ -8,6 +8,7 @@ use eframe::egui::{
 };
 
 const ROW: f32 = 26.;
+const RESET_WIDTH: f32 = 54.;
 
 #[derive(Clone, Default)]
 struct Edit {
@@ -20,6 +21,7 @@ struct Edit {
     filter: Option<(String, bool)>,
     hits: Vec<(u8, &'static Face)>,
     cursor: usize,
+    pending_steps: i32,
     offset: f32,
 }
 
@@ -165,15 +167,37 @@ impl Edit {
 }
 
 pub(super) fn picker(ui: &mut Ui, role: Role, selected: &mut Option<Face>, mono: bool) {
-    picker_with_catalogue(ui, role, selected, mono, catalogue);
+    picker_impl(ui, role, selected, mono, catalogue, None);
 }
 
+pub(super) fn sized_picker(
+    ui: &mut Ui,
+    role: Role,
+    selected: &mut Option<Face>,
+    mono: bool,
+    size: &mut u8,
+) {
+    picker_impl(ui, role, selected, mono, catalogue, Some(size));
+}
+
+#[cfg(test)]
 fn picker_with_catalogue(
     ui: &mut Ui,
     role: Role,
     selected: &mut Option<Face>,
     mono: bool,
     catalogue: impl FnOnce(&egui::Context) -> Option<&'static [Face]>,
+) {
+    picker_impl(ui, role, selected, mono, catalogue, None);
+}
+
+fn picker_impl(
+    ui: &mut Ui,
+    role: Role,
+    selected: &mut Option<Face>,
+    mono: bool,
+    catalogue: impl FnOnce(&egui::Context) -> Option<&'static [Face]>,
+    size: Option<&mut u8>,
 ) {
     let (label, hint) = match role {
         Role::Numbers => ("数值字体", "默认 · Hack"),
@@ -187,7 +211,7 @@ fn picker_with_catalogue(
     let mut edit = ui
         .data_mut(|d| d.remove_temp::<Edit>(id))
         .unwrap_or_default();
-    if !was_open && !edit.waiting {
+    if !was_open && !edit.waiting && !ui.memory(|m| m.had_focus_last_frame(id) || m.has_focus(id)) {
         edit = Edit {
             text: selected
                 .as_ref()
@@ -195,6 +219,7 @@ fn picker_with_catalogue(
                     Some(file) => format!("{}  ({file})", s.name),
                     None => s.name.clone(),
                 }),
+            original: selected.clone(),
             ..Default::default()
         };
     }
@@ -211,7 +236,7 @@ fn picker_with_catalogue(
                     edit.composing = matches!(event, ImeEvent::Preedit(s) if !s.is_empty());
                 }
             }
-            if was_open && !ime {
+            if !ime {
                 key = [Key::ArrowDown, Key::ArrowUp, Key::Enter, Key::Escape]
                     .into_iter()
                     .find(|&k| input.consume_key(Modifiers::NONE, k));
@@ -223,8 +248,14 @@ fn picker_with_catalogue(
         .horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.;
             ui.spacing_mut().interact_size.y = ROW;
-            let width = (ui.available_width() - 72. - ROW - 54. - 12.).max(58.);
+            let gap = ui.spacing().item_spacing.x;
+            let tail = if size.is_some() {
+                154. + RESET_WIDTH + gap
+            } else {
+                0.
+            };
             ui.add_sized([72., ROW], egui::Label::new(label).truncate());
+            let width = (ui.available_width() - ROW - RESET_WIDTH - 2. * gap - tail).max(58.);
             let field = TextEdit::singleline(&mut edit.text)
                 .id(id)
                 .hint_text(hint)
@@ -247,7 +278,20 @@ fn picker_with_catalogue(
                 color,
                 egui::Stroke::NONE,
             ));
-            let reset = ui.add_sized([54., ROW], Button::new("默认")).clicked();
+            let reset = ui
+                .add_sized([RESET_WIDTH, ROW], Button::new("默认"))
+                .on_hover_text("恢复默认字体")
+                .clicked();
+            if let Some(size) = size {
+                super::size_control(ui, role, size);
+                if ui
+                    .add_sized([RESET_WIDTH, ROW], Button::new("默认"))
+                    .on_hover_text(format!("恢复默认字号（{}）", super::DEFAULT_SIZE))
+                    .clicked()
+                {
+                    *size = super::DEFAULT_SIZE;
+                }
+            }
             (field, arrow, reset)
         })
         .inner;
@@ -267,8 +311,7 @@ fn picker_with_catalogue(
         return;
     }
 
-    let opening = !was_open
-        && (arrow.clicked() || input.clicked() || input.gained_focus() || input.changed());
+    let opening = !was_open && arrow.clicked();
     if opening {
         edit.original = selected.clone();
         edit.waiting = false;
@@ -279,31 +322,89 @@ fn picker_with_catalogue(
                 CCursor::new(0),
                 CCursor::new(edit.text.chars().count()),
             )));
-            field.state.store(ui.ctx(), id);
+            field.state.clone().store(ui.ctx(), id);
         }
-    } else if !was_open && !edit.waiting {
-        return;
     }
     if input.changed() && !edit.composing {
         edit.typed = true;
     }
+    let engaged = was_open || opening || input.has_focus() || input.lost_focus() || edit.waiting;
+    if !engaged {
+        return;
+    }
     let fonts = catalogue(ui.ctx());
+    let mut steps = match key {
+        Some(Key::ArrowUp) => -1,
+        Some(Key::ArrowDown) => 1,
+        _ => 0,
+    };
+    if matches!(role, Role::Numbers | Role::Chinese | Role::Both)
+        && !was_open
+        && !opening
+        && !ime
+        && input.has_focus()
+        && ui.rect_contains_pointer(input.interact_rect)
+    {
+        ui.input_mut(|i| {
+            // Count physical events only; egui also emits a smooth scroll tail.
+            if i.modifiers.is_none() {
+                i.events.retain(|event| {
+                    if let Event::MouseWheel {
+                        delta, modifiers, ..
+                    } = event
+                        && modifiers.is_none()
+                        && delta.y != 0.
+                    {
+                        steps += if delta.y > 0. { -1 } else { 1 };
+                        return false;
+                    }
+                    true
+                });
+                i.smooth_scroll_delta.y = 0.;
+                i.raw_scroll_delta.y = 0.;
+            }
+        });
+    }
+    if steps != 0 && !was_open && !opening && edit.typed {
+        edit.typed = false;
+        edit.filter = None;
+        edit.original = selected.clone();
+    }
     let refreshed = fonts.is_some_and(|faces| !edit.composing && edit.refresh(faces, role, mono));
     if refreshed && edit.exact() {
         *selected = edit.current();
     }
-    let stepping = matches!(key, Some(Key::ArrowUp | Key::ArrowDown));
-    if stepping {
-        edit.step(key == Some(Key::ArrowUp));
+    edit.pending_steps += steps;
+    let stepped = fonts.is_some() && edit.pending_steps != 0;
+    if stepped {
+        let steps = std::mem::take(&mut edit.pending_steps);
+        for _ in 0..steps.unsigned_abs() {
+            edit.step(steps < 0);
+        }
+        *selected = edit.current().or_else(|| selected.clone());
+        if !was_open && !opening {
+            edit.text = selected
+                .as_ref()
+                .map_or_else(String::new, |f| match f.local_filename() {
+                    Some(file) => format!("{}  ({file})", f.name),
+                    None => f.name.clone(),
+                });
+            field.state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(edit.text.chars().count()),
+            )));
+            field.state.store(ui.ctx(), id);
+        }
+        ui.ctx().request_repaint();
     }
     let mut accept = key == Some(Key::Enter);
     let mut blur = was_open && arrow.clicked();
-    if !edit.waiting && !accept && !blur {
+    if (was_open || opening) && !edit.waiting && !accept && !blur {
         let anchor = input.union(arrow);
         let frame = egui::Frame::popup(ui.style());
         let field_rect = anchor.rect.union(input.interact_rect);
         let (rect, height) = list_rect(ui, field_rect, frame, edit.hits.len());
-        if refreshed || stepping {
+        if refreshed || stepped {
             edit.scroll_to_cursor(height, refreshed);
         }
         // egui 0.31 uses the previous Area size as this frame's available
@@ -327,7 +428,7 @@ fn picker_with_catalogue(
                             popup,
                             height,
                             fonts.is_none(),
-                            refreshed || stepping,
+                            refreshed || stepped,
                         );
                     });
                 });
@@ -339,6 +440,7 @@ fn picker_with_catalogue(
             || !ui.memory(|m| m.is_popup_open(popup))
             || ui.input(|i| !i.focused || (lost && !i.pointer.any_down()));
     }
+    blur |= !was_open && !opening && input.lost_focus();
     if edit.waiting || accept || blur {
         let apply =
             accept || edit.waiting || edit.moved || (edit.typed && !edit.text.trim().is_empty());
@@ -509,6 +611,133 @@ mod tests {
                 }]);
             }
         }
+    }
+
+    #[test]
+    fn size_and_face_reset_independently_at_minimum_width() {
+        for role in [Role::Numbers, Role::Chinese, Role::Both] {
+            let ctx = egui::Context::default();
+            let face = many_faces()[7].clone();
+            let mut selected = Some(face.clone());
+            let mut size = 23;
+            let mut frame = |events| {
+                let mut right = 0.;
+                let output =
+                    ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(540., 420.))),
+                            events,
+                            ..Default::default()
+                        },
+                        |ctx| {
+                            egui::CentralPanel::default().show(ctx, |ui| {
+                                let mut row = ui.new_child(egui::UiBuilder::new().max_rect(
+                                    Rect::from_min_size(ui.cursor().min, vec2(480., ROW)),
+                                ));
+                                right = row.available_rect_before_wrap().right();
+                                picker_impl(
+                                    &mut row,
+                                    role,
+                                    &mut selected,
+                                    false,
+                                    |_| Some(many_faces()),
+                                    Some(&mut size),
+                                );
+                            });
+                        },
+                    );
+                let buttons: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|s| {
+                        let egui::Shape::Text(t) = &s.shape else {
+                            return None;
+                        };
+                        (t.galley.text() == "默认").then(|| t.pos + t.galley.size() * 0.5)
+                    })
+                    .collect();
+                (buttons, selected.clone(), size, right)
+            };
+            let (mut buttons, _, _, right) = frame(vec![]);
+            buttons.sort_by(|a, b| a.x.total_cmp(&b.x));
+            assert_eq!(buttons.len(), 2);
+            assert!((buttons[0].y - buttons[1].y).abs() <= 1.);
+            assert!(
+                buttons[1].x + RESET_WIDTH * 0.5 <= right + 1.,
+                "button centers: {buttons:?}, right: {right}"
+            );
+            for (pos, expected) in [(buttons[1], Some(face)), (buttons[0], None)] {
+                frame(vec![Event::PointerMoved(pos)]);
+                for pressed in [true, false] {
+                    frame(vec![Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    }]);
+                }
+                let (_, actual, size, _) = frame(vec![]);
+                assert_eq!(actual, expected);
+                assert_eq!(size, super::super::DEFAULT_SIZE);
+            }
+        }
+    }
+
+    #[test]
+    fn focused_font_field_wheel_previews_only_under_pointer_and_keeps_popup_closed() {
+        let wheel = |y| Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: vec2(0., y),
+            modifiers: Modifiers::NONE,
+        };
+        for role in [Role::Numbers, Role::Chinese, Role::Both] {
+            let mut test = PickerUi::new(role, vec2(660., 528.), 100.);
+            test.ready = true;
+            test.selected = Some(many_faces()[7].clone());
+            test.frame(vec![]);
+            let pos = test.field.center();
+            test.click(pos);
+            test.frame(vec![wheel(-1.), wheel(-1.)]);
+            assert_eq!(test.selected, Some(many_faces()[9].clone()));
+            test.frame(vec![wheel(1.)]);
+            assert_eq!(test.selected, Some(many_faces()[8].clone()));
+            test.frame(vec![Event::PointerMoved(pos + vec2(0., 40.)), wheel(-1.)]);
+            assert_eq!(test.selected, Some(many_faces()[8].clone()));
+            assert!(!test.ctx.memory(|m| m.is_popup_open(test.popup)));
+            let mut unfocused = PickerUi::new(role, vec2(660., 528.), 100.);
+            unfocused.ready = true;
+            unfocused.frame(vec![]);
+            unfocused.frame(vec![
+                Event::PointerMoved(unfocused.field.center()),
+                wheel(-1.),
+            ]);
+            assert!(unfocused.selected.is_none());
+        }
+    }
+
+    #[test]
+    fn text_click_and_typing_keep_list_closed_and_arrows_preview_immediately() {
+        let mut test = PickerUi::new(Role::Numbers, vec2(660., 528.), 175.);
+        test.ready = true;
+        test.selected = Some(many_faces()[7].clone());
+        test.frame(vec![]);
+        test.click(test.field.center());
+        assert!(!test.ctx.memory(|m| m.is_popup_open(test.popup)));
+        test.key(Key::ArrowDown);
+        assert_eq!(test.selected.as_ref().unwrap().name, "Sample 08");
+        test.key(Key::ArrowDown);
+        assert_eq!(test.selected.as_ref().unwrap().name, "Sample 09");
+        test.key(Key::ArrowUp);
+        assert_eq!(test.selected.as_ref().unwrap().name, "Sample 08");
+        assert!(!test.ctx.memory(|m| m.is_popup_open(test.popup)));
+        test.frame(vec![Event::Text("Sample 17".into())]);
+        assert_eq!(test.selected.as_ref().unwrap().name, "Sample 17");
+        assert!(!test.ctx.memory(|m| m.is_popup_open(test.popup)));
+        test.key(Key::ArrowDown);
+        assert_eq!(test.selected.as_ref().unwrap().name, "Sample 18");
+        test.open_arrow();
+        test.key(Key::Escape);
+        assert_eq!(test.selected.as_ref().unwrap().name, "Sample 18");
     }
 
     #[test]

@@ -6,13 +6,17 @@ LineSum is a native calculation notebook inspired by Numi. Write calculations as
 
 It is built with Rust and [egui](https://github.com/emilk/egui). Ordinary calculations run locally without an account or internet connection. Speech input and AI services are optional and off by default.
 
-## Download LineSum v0.1.9 for Windows x64
+## Download LineSum v0.1.10 for Windows x64
 
-**[Download the complete ZIP (recommended)](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum-v0.1.9-windows-x64.zip)** · [Download LineSum.exe only](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum.exe) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.9)
+**[Download the complete ZIP (recommended)](https://github.com/zixuan203344/LineSum/releases/download/v0.1.10/LineSum-v0.1.10-windows-x64.zip)** · [Download LineSum.exe only](https://github.com/zixuan203344/LineSum/releases/download/v0.1.10/LineSum.exe) · [Release notes](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.10)
 
 Extract the ZIP and run **LineSum.exe**. The standalone download and in-app updater provide only the main program, including online speech and AI support. For offline dictation, use the complete ZIP and keep the `speech` folder beside the main executable. LineSum starts the recognition worker as needed. Models are downloaded separately.
 
-### New in v0.1.9
+### New in v0.1.10
+
+Review dictated expenses item by item, move offline models to another folder, or use the bilingual Chinese–English Zipformer model. Set different sizes for numbers and text, and scroll over a focused font field to preview fonts.
+
+### Voice input and AI services
 
 - **[Speech input](README.zh-CN.md#语音输入):** Enable **设置 → 语音** and press `F9` or click the microphone to start or stop recording. Dictate numbers in Chinese, pause between entries, then review and insert the expression. Choose local or online recognition, or set a fallback. Select **仅本地离线** to keep all audio on your device.
 - **[AI services](README.zh-CN.md#ai-服务):** Configure a provider in **设置 → AI 服务**. Open **AI 助手** to preview and send the current line or selection for explanation, correction or conversion into an expression. Review the response before writing it back.

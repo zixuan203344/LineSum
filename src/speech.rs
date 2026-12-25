@@ -2,9 +2,11 @@
 //! on startup. Only finalized segments cross from recognition to the UI.
 mod capture;
 mod cloud;
+mod library;
 mod local;
 mod models;
 mod parse;
+mod review;
 mod session;
 mod ui;
 
@@ -70,8 +72,13 @@ pub(crate) struct Settings {
     pub(crate) enabled: bool,
     route: Route,
     model: models::Model,
+    // Parent of all managed downloads. Empty tracks the Windows default.
+    model_root: String,
     custom: bool,
     folder: String,
+    active_folder: String,
+    offline_disabled: bool,
+    saved_folders: Vec<String>,
     dashscope: bool,
     endpoint: String,
     api_model: String,
@@ -87,8 +94,12 @@ impl Default for Settings {
             enabled: false,
             route: Route::Local,
             model: Default::default(),
+            model_root: String::new(),
             custom: false,
             folder: String::new(),
+            active_folder: String::new(),
+            offline_disabled: false,
+            saved_folders: Vec::new(),
             dashscope: true,
             endpoint: cloud::DASH_URL.into(),
             api_model: cloud::DASH_MODEL.into(),
@@ -100,11 +111,34 @@ impl Default for Settings {
 }
 
 impl Settings {
+    fn toggle_offline(&mut self, path: &std::path::Path) {
+        let was_enabled = !self.offline_disabled && self.folder() == path;
+        self.offline_disabled = was_enabled;
+        if !was_enabled {
+            self.active_folder = path.to_string_lossy().into_owned();
+        }
+    }
+
+    fn storage_root(&self) -> PathBuf {
+        if self.model_root.is_empty() {
+            models::default_root()
+        } else {
+            PathBuf::from(&self.model_root)
+        }
+    }
+
     fn folder(&self) -> PathBuf {
+        if !self.active_folder.is_empty() {
+            return PathBuf::from(&self.active_folder);
+        }
+        self.selected_folder()
+    }
+
+    fn selected_folder(&self) -> PathBuf {
         if self.custom {
             PathBuf::from(self.folder.trim())
         } else {
-            self.model.folder()
+            self.model.folder(&self.storage_root())
         }
     }
 
@@ -124,8 +158,16 @@ struct Draft {
     parser: parse::Parser,
     math: bool,
     expression: String,
-    transcript: String,
-    latest: String,
+    transcript: Vec<String>,
+    entries: Vec<review::Entry>,
+    entry_depth: usize,
+    entry_note: bool,
+    entry_break: Option<char>,
+    show_raw: bool,
+    elapsed: std::time::Duration,
+    preview: review::Preview,
+    route: Route,
+    confirm_clear: bool,
     source: String,
     issue: String,
     failed: Option<String>,
@@ -142,25 +184,34 @@ impl Draft {
             backend.label(),
             if fallback { "（备用）" } else { "" }
         );
-        self.latest = text.to_owned();
-        if !self.transcript.is_empty() {
-            self.transcript.push('\n');
-        }
-        self.transcript.push_str(text);
+        self.transcript.push(text.to_owned());
+        self.confirm_clear = false;
         if self.math {
-            self.expression.push_str(&self.parser.feed(text));
+            let delta = self.parser.feed(text);
+            self.collect_entries(&delta);
+            self.expression.push_str(&delta);
+            self.preview.invalidate();
         } else {
             self.expression.push_str(text);
         }
     }
 }
 
+struct RootChange {
+    root: PathBuf,
+    plan: Option<models::Migration>,
+}
+
 enum Progress {
     Bytes(u64),
+    Root(Result<RootChange, String>),
+    Moving(u64, u64),
+    Moved(PathBuf, Result<String, String>),
     Done(Result<String, String>),
 }
 
 struct Task {
+    moving: bool,
     cancel: Arc<AtomicBool>,
     progress: mpsc::Receiver<Progress>,
 }
@@ -176,7 +227,10 @@ pub(crate) struct Speech {
     session: Option<session::Session>,
     draft: Draft,
     task: Option<Task>,
+    prompt: Option<RootChange>,
+    root_edit: Option<String>,
     notice: String,
+    library: library::Library,
 }
 
 impl Speech {
@@ -196,6 +250,10 @@ impl Speech {
         self.draft.open = true;
         if let Some(active) = &self.session {
             active.stop();
+            return;
+        }
+        if self.task.as_ref().is_some_and(|t| t.moving) && settings.route != Route::Cloud {
+            self.draft.issue = "正在迁移语音模型，请完成后再开始收音".into();
             return;
         }
         // Resume an intact batch after F9 without resetting the parser, e.g.
@@ -219,6 +277,9 @@ impl Speech {
 
     fn start(&mut self, ctx: &egui::Context, settings: &Settings) {
         self.draft.failed = None;
+        self.draft.route = settings.route;
+        self.draft.source.clear();
+        self.draft.confirm_clear = false;
         self.draft.issue.clear();
         match session::Session::start(ctx.clone(), settings.clone()) {
             Ok(s) => self.session = Some(s),
@@ -243,12 +304,14 @@ impl Speech {
                         self.draft.open = true;
                     }
                     Ok(Event::End) => {
+                        self.draft.elapsed += active.elapsed();
                         self.session = None;
                         self.draft.open = true;
                         return;
                     }
                     Err(mpsc::TryRecvError::Empty) => return,
                     Err(mpsc::TryRecvError::Disconnected) => {
+                        self.draft.elapsed += active.elapsed();
                         self.session = None;
                         self.draft.issue = "语音线程意外停止，请核对已识别内容".into();
                         self.draft.open = true;
@@ -264,6 +327,49 @@ impl Speech {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_activation_is_exclusive_persistent_and_independent_of_download_selection() {
+        let mut cfg = Settings::default();
+        let first = cfg.folder();
+        let second = models::Model::ZipformerBilingual.folder(&cfg.storage_root());
+        cfg.toggle_offline(&second);
+        assert_eq!(cfg.folder(), second);
+        assert!(!cfg.offline_disabled);
+        cfg.model = models::Model::Zipformer;
+        assert_eq!(cfg.folder(), second);
+        assert_ne!(cfg.selected_folder(), second);
+        cfg.toggle_offline(&second);
+        assert!(cfg.offline_disabled);
+        let mut restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert!(restored.offline_disabled);
+        restored.toggle_offline(&first);
+        assert_eq!(restored.folder(), first);
+        assert!(!restored.offline_disabled);
+        cfg.route = Route::Local;
+        assert!(session::Session::start(egui::Context::default(), cfg).is_err());
+    }
+
+    #[test]
+    fn managed_downloads_and_manually_loaded_models_are_independent() {
+        let mut cfg: Settings = serde_json::from_str("{}").unwrap();
+        let default = models::default_root();
+        assert_eq!(cfg.folder(), cfg.model.folder(&default));
+        let dir = std::env::temp_dir().join("LineSum 离线模型");
+        cfg.model_root = dir.to_string_lossy().into_owned();
+        cfg.folder = dir.join("我已有的模型").to_string_lossy().into_owned();
+        cfg.custom = true;
+        let mut restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(restored.folder(), PathBuf::from(&cfg.folder));
+        restored.custom = false;
+        assert_eq!(restored.folder(), cfg.model.folder(&dir));
+        restored.model = models::Model::Zipformer;
+        assert_eq!(restored.folder(), models::Model::Zipformer.folder(&dir));
+        restored.model_root.clear();
+        assert_eq!(restored.folder(), models::Model::Zipformer.folder(&default));
+    }
 
     #[test]
     fn unconfigured_cloud_fails_before_capture() {

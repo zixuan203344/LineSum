@@ -15,13 +15,17 @@
 
 行算是一款原生桌面计算笔记本。左侧保留算式、变量和备注，右侧对齐显示结果。修改一处单价或税率，引用它的后续算式会一起更新。文档以普通 UTF-8 文本保存，日常计算无需联网。
 
-## 下载行算 v0.1.9 · Windows x64
+## 下载行算 v0.1.10 · Windows x64
 
-**[下载完整 ZIP（推荐）](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum-v0.1.9-windows-x64.zip)** · [仅下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.9/LineSum.exe) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.9)
+**[下载完整 ZIP（推荐）](https://github.com/zixuan203344/LineSum/releases/download/v0.1.10/LineSum-v0.1.10-windows-x64.zip)** · [仅下载 LineSum.exe](https://github.com/zixuan203344/LineSum/releases/download/v0.1.10/LineSum.exe) · [查看发布说明](https://github.com/zixuan203344/LineSum/releases/tag/v0.1.10)
 
 完整解压后只需运行 **LineSum.exe**。单文件版和应用内更新只提供主程序，支持日常计算、在线语音和 AI 服务。首次使用离线语音，请下载完整 ZIP，保留 `speech` 子目录。识别组件由主程序自动调用，模型另行下载。
 
-### v0.1.9 新功能
+### v0.1.10 新功能
+
+新版支持口述记账与逐笔核对、离线模型迁移和中英双语 Zipformer。数值和文本可分别设置字号，点击字体框后可滚动预览。
+
+### 语音输入与 AI 服务
 
 - **[语音输入](README.zh-CN.md#语音输入)**：在「设置 → 语音」启用后，按 `F9` 或点击底部话筒开始、停止收音。说「我报数字你求和」，再逐笔报「五二，二六，八百五十六」，核对 `52+26+856` 后插入。可选本地识别、在线识别，或指定主备顺序。
 - **[AI 服务](README.zh-CN.md#ai-服务)**：在「设置 → AI 服务」配置模型。选中算式，点击「AI 助手」或使用右键菜单，预览后发送，可解释算式、查错或把文字转成算式。核对回复后自行选择是否写入文档。

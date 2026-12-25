@@ -2,9 +2,12 @@
 //! record() is called; recognition never runs in a WinMM callback.
 use std::sync::atomic::AtomicBool;
 
+pub(super) const RATE: usize = 16_000;
+
 #[cfg(not(windows))]
 pub(crate) fn record(
     _stop: &AtomicBool,
+    _on_frame: impl FnMut(usize, f64),
     _on_chunk: impl FnMut(Vec<i16>) -> Result<(), String>,
 ) -> Result<(), String> {
     Err("当前平台暂不支持麦克风录音".into())
@@ -12,7 +15,7 @@ pub(crate) fn record(
 
 #[cfg(any(windows, test))]
 mod segmentation {
-    pub(super) const RATE: usize = 16_000;
+    use super::RATE;
     pub(super) const FRAME: usize = RATE / 50; // 20 ms
     const LEAD: usize = FRAME * 12;
     const END_GAP: usize = FRAME * 32;
@@ -141,6 +144,7 @@ mod segmentation {
 #[cfg(windows)]
 pub(crate) fn record(
     stop: &AtomicBool,
+    mut on_frame: impl FnMut(usize, f64),
     mut on_chunk: impl FnMut(Vec<i16>) -> Result<(), String>,
 ) -> Result<(), String> {
     use segmentation::{FRAME, Segments};
@@ -164,6 +168,9 @@ pub(crate) fn record(
             }
             let n = frame.len() as f64;
             let rms = (squared / n - (sum / n).powi(2)).max(0.).sqrt();
+            // Report only the existing scalar measurement, before segmentation
+            // can discard silence or retain the pre-roll for a later phrase.
+            on_frame(frame.len(), rms);
             let voice = rms > (noise * 2.7).clamp(100., 700.);
             if !voice {
                 noise += (rms - noise) * 0.05;
@@ -193,7 +200,7 @@ pub(crate) fn record(
 
 #[cfg(windows)]
 mod winmm {
-    use super::segmentation::{FRAME, RATE};
+    use super::{RATE, segmentation::FRAME};
     use std::{
         cell::UnsafeCell,
         ptr::{null, null_mut},

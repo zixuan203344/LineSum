@@ -78,7 +78,7 @@ impl Default for Appearance {
             rows: appearance::RowSettings::default(),
             shadow: Default::default(),
             fonts: Default::default(),
-            font_size: 15,
+            font_size: crate::typefaces::DEFAULT_SIZE,
             spacing: 1,
             comment_shrink: 1,
             comment_italic: false,
@@ -161,11 +161,14 @@ impl Appearance {
     }
 
     pub fn font_size(&self) -> f32 {
-        self.font_size.clamp(12, 28) as f32
+        self.fonts.number_size(self.font_size)
+    }
+    pub(crate) fn text_size(&self) -> f32 {
+        self.fonts.text_size(self.font_size)
     }
 
     pub fn line_height(&self) -> f32 {
-        self.font_size()
+        self.font_size().max(self.text_size())
             + match self.spacing {
                 0 => 4.0,
                 2 => 12.0,
@@ -201,8 +204,10 @@ impl Appearance {
                 });
             }
             AppearancePage::Fonts => {
-                settings_group(ui, "字号与行距", |ui| self.font_controls(ui));
-                settings_group(ui, "输入区与结果区", |ui| self.fonts.settings_ui(ui));
+                settings_group(ui, "输入区与结果区", |ui| {
+                    self.fonts.settings_ui(ui, self.font_size)
+                });
+                settings_group(ui, "行距", |ui| self.font_controls(ui));
                 settings_group(ui, "程序界面", |ui| self.fonts.interface_ui(ui));
                 settings_group(ui, "标签与注释样式", |ui| {
                     ui.horizontal(|ui| {

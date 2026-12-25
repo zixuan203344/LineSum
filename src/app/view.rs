@@ -185,6 +185,11 @@ impl NotebookApp {
                     job.wrap.max_width = wrap_width;
                     formulas.prepare(ui, &mut job, appearance, edit_position, peek);
                     appearance.fonts.style_job(&mut job);
+                    appearance.fonts.style_sizes(
+                        &mut job,
+                        appearance.font_size(),
+                        appearance.text_size(),
+                    );
                     let mut galley = ui.fonts(|f| grouping.layout(f, job));
                     if let Some(adjusted) = formulas.wrap_slots(&galley, true) {
                         galley = ui.fonts(|f| grouping.layout(f, adjusted));
@@ -603,11 +608,13 @@ impl NotebookApp {
                         } else {
                             label.clone()
                         };
-                        let glyphs = self
-                            .settings
-                            .appearance
-                            .fonts
-                            .label(&painter, display, font, color);
+                        let glyphs = self.settings.appearance.fonts.label(
+                            &painter,
+                            display,
+                            font,
+                            color,
+                            self.settings.appearance.text_size() - if last { 0. } else { 1. },
+                        );
                         let width = glyphs.size().x;
                         let start = end - width;
                         if end <= result_rect.left() {

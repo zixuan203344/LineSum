@@ -10,11 +10,13 @@ pub(crate) struct Parser {
     value: bool, // a number or closing parenthesis immediately precedes us
     depth: usize,
     percent: bool, // "百分之" may be the last word of a recognition result
+    pending_item: Option<&'static str>, // an isolated, familiar expense name
 }
 
 impl Parser {
     pub(crate) fn set_sum(&mut self, enabled: bool) {
         self.sum = enabled;
+        self.pending_item = None;
     }
 
     pub(crate) fn is_sum(&self) -> bool {
@@ -31,9 +33,17 @@ impl Parser {
 
     pub(crate) fn feed(&mut self, transcript: &str) -> String {
         let text = normalize(transcript);
+        // Repeated item/amount pairs are evidence for a list even if the
+        // recognizer transcribed every amount entirely in Chinese.
+        let list = text
+            .split([',', ';', '+', '-', '加', '减'])
+            .filter(|s| item_parts(s.trim()).is_some_and(|(_, price)| !price.is_empty()))
+            .take(2)
+            .count()
+            == 2;
         let mut out = String::new();
-        for phrase in text.split([',', ';', ':', '!', '?', '\n']) {
-            let phrase = phrase.trim().trim_end_matches('.');
+        for phrase in text.split([',', ';', '!', '?', '\n']) {
+            let phrase = phrase.trim().trim_end_matches(['.', '…', '⋯']).trim_end();
             if phrase.is_empty() {
                 continue;
             }
@@ -41,8 +51,9 @@ impl Parser {
             // digits out of "我们一起去二楼" would silently change a total.
             let before = *self;
             let mark = out.len();
-            if !self.phrase(phrase, &mut out) {
+            if !self.phrase(phrase, list, &mut out) {
                 *self = before;
+                self.pending_item = None;
                 self.rejected += 1;
                 out.truncate(mark);
             }
@@ -100,11 +111,14 @@ impl Parser {
         None
     }
 
-    fn phrase(&mut self, mut rest: &str, out: &mut String) -> bool {
+    fn phrase(&mut self, mut rest: &str, list: bool, out: &mut String) -> bool {
+        let mut item: Option<&str> = self.pending_item.take();
         rest = strip(rest, &["下面", "接下来", "现在", "请帮我", "请"])
             .unwrap_or(rest)
             .trim_start();
-        rest = strip(rest, &["计算一下", "算一下", "计算", "报数"]).unwrap_or(rest);
+        if let Some(tail) = strip(rest, &["计算一下", "算一下", "计算", "报数"]) {
+            rest = tail.trim_start_matches(':');
+        }
         while !rest.is_empty() {
             rest = rest.trim_start();
             if rest.is_empty() || matches!(rest, "等于" | "等于多少" | "是多少" | "=" | "？")
@@ -114,8 +128,19 @@ impl Parser {
             // ASR punctuation is optional: several commands and values may
             // share the same result, even without spaces between them.
             if let Some(tail) = self.command(rest) {
-                rest = tail;
+                item = None;
+                rest = tail.trim_start_matches(':');
                 continue;
+            }
+            // Match labels before operators so "加油" isn't parsed as "+"
+            // followed by "油". Don't write anything until the price arrives.
+            if let Some((label, price)) = expense(rest, list) {
+                if price.is_empty() {
+                    self.pending_item = familiar(label);
+                    return self.pending_item.is_some();
+                }
+                item = Some(label);
+                rest = price;
             }
             if let Some(tail) = strip(rest, &["百分之"]) {
                 if self.percent {
@@ -177,6 +202,11 @@ impl Parser {
             if self.value {
                 out.push('+');
             }
+            if let Some(label) = item.take() {
+                out.push('[');
+                out.push_str(label);
+                out.push(']');
+            }
             if self.percent {
                 number.push('%');
                 self.percent = false;
@@ -205,6 +235,86 @@ impl Parser {
 
 fn strip<'a>(input: &'a str, words: &[&str]) -> Option<&'a str> {
     words.iter().find_map(|&word| input.strip_prefix(word))
+}
+
+// Only these unambiguous, standalone names can span two final ASR segments.
+// Keep a static reference rather than retaining a transcript or allocating a
+// string every time the parser snapshots its state for clause rollback.
+fn familiar(item: &str) -> Option<&'static str> {
+    const ITEMS: &str = "买菜 吃饭 打车 加油 乘车 停车 转账 早餐 早饭 午饭 午餐 中饭 中餐 晚饭 晚餐 夜宵 \
+        水果 苹果 香蕉 牛奶 咖啡 奶茶 零食 外卖 购物 超市 交通 公交 地铁 车票 住宿 房租 水电 水费 电费 \
+        话费 网费 油费 停车费 餐费 运费 收入 工资 奖金 红包 报销 退款 支出";
+    ITEMS.split_ascii_whitespace().find(|&s| s == item)
+}
+
+// Split a *prefix* only. Never search forward for scattered digits in prose.
+fn item_parts(input: &str) -> Option<(&str, &str)> {
+    let mut end = 0;
+    for (i, c) in input.char_indices().take(9) {
+        if !('\u{3400}'..='\u{9fff}').contains(&c)
+            || digit(c).is_some()
+            || scale(c).is_some()
+            || matches!(c, '负' | '点' | '點')
+            || input[i..].starts_with("人民币")
+        {
+            break;
+        }
+        end = i + c.len_utf8();
+    }
+    if end == 0 {
+        return None;
+    }
+    let (name, tail) = input.split_at(end);
+    let price = tail.trim_start().trim_start_matches(':').trim_start();
+    if !price.is_empty() {
+        let n = strip(price, &["人民币", "¥", "-", "负"])
+            .unwrap_or(price)
+            .trim_start();
+        let c = n.chars().next()?;
+        if digit(c).is_none() && scale(c).is_none() && !matches!(c, '.' | '点' | '點') {
+            return None;
+        }
+    }
+    Some((name, price))
+}
+
+fn expense(input: &str, list: bool) -> Option<(&str, &str)> {
+    // Some recognizers already return the requested bracketed notation.
+    if let Some(body) = input.strip_prefix('[') {
+        let (end, _) = body.char_indices().take(17).find(|&(_, c)| c == ']')?;
+        let name = body[..end].trim();
+        let tail = body[end + 1..].trim_start();
+        return (!name.is_empty() && name.chars().all(char::is_alphanumeric) && !tail.is_empty())
+            .then_some((name, tail));
+    }
+    let (name, price) = item_parts(input)?;
+    if familiar(name).is_some() {
+        return Some((name, price));
+    }
+    if price.is_empty()
+        || operator(name).is_some()
+        || Unit::parse(name).is_some()
+        || name.contains([
+            '我', '你', '他', '她', '的', '是', '有', '了', '在', '第', '个', '说', '到', '请',
+            '这', '那', '吗', '呢', '号',
+        ])
+        || [
+            "测试", "噪音", "噪声", "干扰", "语音", "识别", "数字", "电话", "密码", "日期", "时间",
+            "天气", "气温", "今天", "明天", "昨天", "星期", "周几", "人数", "观众", "结果",
+        ]
+        .iter()
+        .any(|&word| name.contains(word))
+    {
+        return None;
+    }
+    let direct = price.starts_with(|c: char| c.is_ascii_digit() || c == '¥')
+        || price.starts_with("人民币")
+        || name.starts_with(['买', '付', '交', '缴'])
+        || name.ends_with(['费', '款', '票', '钱', '税', '租', '金']);
+    (direct
+        || list
+        || number(price).is_some_and(|(_, s)| s.trim_start().starts_with(['元', '块', '圆'])))
+    .then_some((name, price))
 }
 
 fn operator(input: &str) -> Option<(char, &str)> {
@@ -560,6 +670,103 @@ mod tests {
         let mut p = Parser::default();
         assert_eq!(p.feed("100乘以百分之"), "100*");
         assert_eq!(p.feed("十二点五"), "12.5%");
+    }
+
+    #[test]
+    fn labelled_expenses_work_in_both_modes_and_sum_to_223() {
+        for sum in [true, false] {
+            for spoken in [
+                "买菜52+吃饭108+打车63……",
+                "买菜52,吃饭108,打车63...",
+                "买菜５２＋吃饭１０８＋打车６３．．．",
+                "买菜五十二加吃饭一百零八加打车六十三",
+                "买菜 五十二，吃饭 108、打车六三。",
+                "买菜：52，吃饭：108，打车：63……",
+                "[买菜]52+【吃饭】108+[打车]63",
+            ] {
+                let mut p = Parser::default();
+                p.set_sum(sum);
+                let expr = p.feed(spoken);
+                assert_eq!(expr, "[买菜]52+[吃饭]108+[打车]63", "{spoken}");
+                assert_eq!((p.count(), p.rejected(), p.is_sum()), (3, 0, sum));
+                check(&expr, 223.);
+            }
+        }
+    }
+
+    #[test]
+    fn open_ended_labels_keep_prices_units_and_arithmetic() {
+        for (spoken, expected, sum) in [
+            (
+                "苹果52，香蕉108，牛奶63",
+                "[苹果]52+[香蕉]108+[牛奶]63",
+                223.,
+            ),
+            (
+                "西瓜五十二加牛油果一百零八加蓝莓六十三",
+                "[西瓜]52+[牛油果]108+[蓝莓]63",
+                223.,
+            ),
+            ("青柠12.30", "[青柠]12.30", 12.3),
+            ("纸巾三块五加毛巾十二元", "[纸巾]3.5元+[毛巾]12元", 15.5),
+            (
+                "买菜52元，吃饭108块钱，打车￥63",
+                "[买菜]52元+[吃饭]108元+[打车]63元",
+                223.,
+            ),
+            (
+                "房租1,200.50元，水电32块5毛，退款负三元",
+                "[房租]1200.50元+[水电]32.5元-[退款]3元",
+                1230.,
+            ),
+            (
+                "加油50加转账20减停车费10",
+                "[加油]50+[转账]20-[停车费]10",
+                60.,
+            ),
+            (
+                "左括号早餐五元加午餐十二元右括号乘以三",
+                "([早餐]5元+[午餐]12元)*3",
+                51.,
+            ),
+        ] {
+            let mut p = Parser::default();
+            let expr = p.feed(spoken);
+            assert_eq!(expr, expected, "{spoken}");
+            assert_eq!(p.rejected(), 0);
+            check(&expr, sum);
+        }
+    }
+
+    #[test]
+    fn isolated_labels_wait_for_the_next_price_without_emitting_bare_notes() {
+        let mut p = Parser::default();
+        assert_eq!(p.feed("开始求和，买菜"), "");
+        assert_eq!(p.count(), 0);
+        assert_eq!(p.feed("五十二加吃饭"), "[买菜]52+");
+        assert_eq!(p.feed("一百零八"), "[吃饭]108");
+        assert_eq!(p.feed("打车"), "");
+        assert_eq!(p.feed("63……"), "+[打车]63");
+        assert_eq!((p.count(), p.rejected()), (3, 0));
+        assert_eq!(p.feed("买菜，普通模式，7"), "+7");
+        assert_eq!(p.feed("打车，听不清楚，12"), "+12");
+        assert_eq!((p.count(), p.rejected()), (5, 1));
+    }
+
+    #[test]
+    fn labelled_reporting_still_rejects_unrelated_speech_atomically() {
+        let mut p = Parser::default();
+        for noise in [
+            "今天星期五，明天上午九点开会",
+            "我有52元，房间号108",
+            "这是测试123，噪声456",
+            "买菜52加明天下午3点出门，订单号1234",
+        ] {
+            assert_eq!(p.feed(noise), "", "{noise}");
+        }
+        assert_eq!((p.count(), p.rejected()), (0, 8));
+        assert_eq!(p.feed("买菜52，背景噪音123，打车63"), "[买菜]52+[打车]63");
+        assert_eq!((p.count(), p.rejected()), (2, 9));
     }
 
     #[test]

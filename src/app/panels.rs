@@ -604,6 +604,7 @@ impl NotebookApp {
 
     fn settings_content(&mut self, ui: &mut egui::Ui) -> egui::scroll_area::ScrollAreaOutput<()> {
         let ctx = &ui.ctx().clone();
+        self.speech.storage_prompt(ctx, &mut self.settings.speech);
         let mut tab = ctx
             .data(|d| d.get_temp::<SettingsTab>(SettingsTab::id()))
             .unwrap_or_default();
@@ -1531,6 +1532,13 @@ mod tests {
                 .join(format!("{}.txt", "账单".repeat(50))),
             ..Default::default()
         };
+        // The mixed route shows both model storage and online service controls.
+        if native {
+            app.settings.speech = serde_json::from_value(serde_json::json!({
+                "route": "LocalFirst", "model_root": "语音识别模型/".repeat(100)
+            }))
+            .unwrap();
+        }
         app.open_hover_settings(&ctx);
         assert!(app.show_settings);
         assert!(matches!(

@@ -1819,7 +1819,7 @@ dependencies = [
 
 [[package]]
 name = "linesum"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "base64",
  "bzip2",
@@ -1833,6 +1833,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "rfd",
+ "same-file",
  "semver",
  "serde",
  "serde_json",

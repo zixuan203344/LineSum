@@ -1,6 +1,6 @@
 [package]
 name = "linesum"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 description = "行算 · A native line-by-line calculation notebook"
 license = "MIT"
@@ -22,6 +22,7 @@ tar = "0.4"
 bzip2 = "0.6"
 eframe = { version = "0.31", features = ["persistence"] }
 rfd = "0.15"
+same-file = "1.0"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 semver = "1"

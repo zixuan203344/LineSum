@@ -203,7 +203,17 @@ impl NotebookApp {
     }
 
     fn speech_window(&mut self, ctx: &egui::Context) {
-        if let Some(text) = self.speech.review(ctx, &self.settings.speech) {
+        if !self.show_settings {
+            self.speech.storage_prompt(ctx, &mut self.settings.speech);
+        }
+        if let Some(text) = self.speech.review(
+            ctx,
+            &self.settings.speech,
+            &self.settings.shortcuts.label(shortcuts::Action::Speech),
+            self.settings.precision,
+            self.settings.angle,
+            self.settings.radix,
+        ) {
             self.insert_speech(ctx, &text);
         }
     }
@@ -512,6 +522,7 @@ impl eframe::App for NotebookApp {
             }
         }
         self.updater.poll(ctx, self.settings.update_on_start);
+        self.speech.poll_model(&mut self.settings.speech);
         self.speech.poll(ctx);
         let theme = self.settings.appearance.theme();
         if self.theme != Some(theme) {

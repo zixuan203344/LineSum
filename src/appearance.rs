@@ -1,7 +1,7 @@
 //! Notebook appearance controls. Keep presentation settings (serialized) separate
 //! from transient focus, draft text, and wheel hit-testing (egui context data).
 use super::{Appearance, Kind, THEMES};
-use eframe::egui::{self, Align, Color32, Event, Id, Rect, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Color32, Rect, Shape, Stroke, Ui, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
 /// A full-width group inside the tab's scroll area. Keep child ids stable as
@@ -283,144 +283,15 @@ impl Appearance {
 
     pub(super) fn font_controls(&mut self, ui: &mut Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.label("表达式字号");
-            let hit = ui
-                .horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 3.;
-                    let down = ui.add_sized([26., 24.], egui::Button::new("−"));
-                    self.font_field(ui);
-                    let up = ui.add_sized([26., 24.], egui::Button::new("+"));
-                    if down.clicked() || up.clicked() {
-                        self.adjust_font(if up.clicked() { 1 } else { -1 });
-                        ui.data_mut(|d| d.remove::<String>(font_id()));
-                    }
-                })
-                .response;
-            let wheel_area = hit.rect.intersect(ui.clip_rect());
-            // Immediate child viewports bypass App::raw_input_hook. Consume
-            // wheel notches here, but never through a popup over the field.
-            if ui.ctx().viewport_id() != egui::ViewportId::ROOT
-                && ui.rect_contains_pointer(wheel_area)
-            {
-                let before = self.font_size;
-                ui.input_mut(|input| {
-                    input.smooth_scroll_delta.y = 0.;
-                    input.raw_scroll_delta.y = 0.;
-                    input.events.retain(|event| {
-                        if let Event::MouseWheel {
-                            delta, modifiers, ..
-                        } = event
-                            && delta.y != 0.
-                        {
-                            let step = if modifiers.ctrl || modifiers.command {
-                                5
-                            } else {
-                                1
-                            };
-                            self.adjust_font(if delta.y > 0. { step } else { -step });
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                });
-                if self.font_size != before {
-                    ui.data_mut(|d| d.remove::<String>(font_id()));
-                    ui.ctx().request_repaint();
-                }
-            }
-            ui.data_mut(|data| {
-                data.insert_temp(wheel_id(), (wheel_area, ui.layer_id()));
-            });
-            hit.on_hover_text("直接输入 12 至 28，滚轮微调 1，Ctrl+滚轮调节 5");
-            ui.add_space(10.);
             ui.label("行距");
             ui.selectable_value(&mut self.spacing, 0, "紧凑");
             ui.selectable_value(&mut self.spacing, 1, "标准");
             ui.selectable_value(&mut self.spacing, 2, "宽松");
         });
     }
-
-    fn font_field(&mut self, ui: &mut Ui) {
-        let id = font_id();
-        let mut text = ui
-            .data_mut(|data| data.remove_temp::<String>(id))
-            .unwrap_or_else(|| self.font_size().to_string());
-        let response = ui.add_sized(
-            [48., 24.],
-            egui::TextEdit::singleline(&mut text)
-                .id(id)
-                .char_limit(3)
-                .horizontal_align(Align::Center)
-                .vertical_align(Align::Center),
-        );
-        if response.gained_focus() {
-            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            state
-                .cursor
-                .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
-                    egui::text::CCursor::new(text.chars().count()),
-                )));
-            state.store(ui.ctx(), id);
-        }
-        if response.has_focus() {
-            // Keep intermediate text (including the empty string) while typing.
-            ui.data_mut(|data| data.insert_temp(id, text));
-        } else if response.lost_focus()
-            && !ui.input(|i| i.key_pressed(egui::Key::Escape))
-            && let Ok(value) = text.trim().parse::<i16>()
-        {
-            self.font_size = value.clamp(12, 28) as u8;
-        }
-    }
-
-    fn adjust_font(&mut self, step: i16) {
-        self.font_size = (self.font_size as i16 + step).clamp(12, 28) as u8;
-    }
-
-    /// Consume individual notches before egui turns them into smooth scrolling
-    /// or zoom. Only the visible part of the control in the topmost layer owns them.
     pub(crate) fn font_wheel(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) -> bool {
-        let Some((rect, layer)) = ctx.data(|d| d.get_temp::<(Rect, egui::LayerId)>(wheel_id()))
-        else {
-            return false;
-        };
-        let mut pointer = ctx.pointer_hover_pos();
-        let before = self.font_size;
-        raw.events.retain(|event| {
-            match event {
-                Event::PointerMoved(pos) => pointer = Some(*pos),
-                Event::PointerGone => pointer = None,
-                Event::MouseWheel {
-                    delta, modifiers, ..
-                } if delta.y != 0.
-                    && pointer
-                        .is_some_and(|p| rect.contains(p) && ctx.layer_id_at(p) == Some(layer)) =>
-                {
-                    let step = if modifiers.ctrl || modifiers.command {
-                        5
-                    } else {
-                        1
-                    };
-                    self.adjust_font(if delta.y > 0. { step } else { -step });
-                    ctx.data_mut(|d| d.remove::<String>(font_id()));
-                    return false;
-                }
-                _ => {}
-            }
-            true
-        });
-        before != self.font_size
+        self.fonts.wheel(ctx, raw, self.font_size)
     }
-}
-
-fn font_id() -> Id {
-    Id::new("appearance-font-edit")
-}
-
-fn wheel_id() -> Id {
-    Id::new("appearance-font-hit")
 }
 
 #[cfg(test)]
@@ -445,52 +316,6 @@ mod tests {
                 assert_ne!(bg(n), bg(n + 1));
                 assert_ne!(bg(n), theme.ink);
             }
-        }
-    }
-
-    #[test]
-    fn wheel_uses_single_notches_and_does_not_steal_outside_scroll() {
-        let ctx = egui::Context::default();
-        let mut appearance = Appearance::default();
-        for _ in 0..2 {
-            let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                egui::Window::new("设置")
-                    .fixed_size(vec2(472., 300.))
-                    .show(ctx, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| appearance.font_controls(ui));
-                    });
-            });
-        }
-        let (rect, _) = ctx
-            .data(|d| d.get_temp::<(Rect, egui::LayerId)>(wheel_id()))
-            .unwrap();
-        assert!(rect.is_positive());
-        for (ctrl, dy, expected) in [
-            (false, 1., 16),
-            (true, 1., 21),
-            (false, -1., 20),
-            (true, -1., 15),
-            (true, -1., 12),
-            (true, -1., 12),
-        ] {
-            let mut raw = egui::RawInput::default();
-            raw.events.push(Event::PointerMoved(rect.center()));
-            let wheel = Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Line,
-                delta: vec2(0., dy),
-                modifiers: egui::Modifiers {
-                    ctrl,
-                    ..Default::default()
-                },
-            };
-            raw.events.push(wheel.clone());
-            raw.events
-                .push(Event::PointerMoved(rect.max + vec2(10., 10.)));
-            raw.events.push(wheel);
-            appearance.font_wheel(&ctx, &mut raw);
-            assert_eq!(appearance.font_size, expected);
-            assert_eq!(raw.events.len(), 3);
-            assert!(matches!(raw.events.last(), Some(Event::MouseWheel { .. })));
         }
     }
 

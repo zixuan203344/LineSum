@@ -2,10 +2,11 @@
 mod picker;
 use crate::font_list::{self, Face};
 use eframe::egui::{self, FontDefinitions, FontFamily, FontId, text::LayoutJob};
-use picker::picker;
+use picker::{picker, sized_picker};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Once, OnceLock};
 
+pub(crate) const DEFAULT_SIZE: u8 = 15;
 const LATIN: &str = "LineSum expression";
 const HAN: &str = "LineSum Chinese";
 const INTERFACE: &str = "LineSum UI";
@@ -20,6 +21,9 @@ pub(crate) struct Choices {
     chinese: Option<Face>,
     both: Option<Face>,
     interface: Option<Face>,
+    number_size: Option<u8>,
+    text_size: Option<u8>,
+    unified_size: Option<u8>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -48,7 +52,6 @@ impl Role {
     }
 }
 
-// Scan only on first opening a picker, never during startup or typing.
 fn catalogue(ctx: &egui::Context) -> Option<&'static [Face]> {
     static FACES: OnceLock<Vec<Face>> = OnceLock::new();
     static START: Once = Once::new();
@@ -111,7 +114,81 @@ fn load(face: &Face, chinese: bool) -> Option<egui::FontData> {
 }
 
 impl Choices {
+    pub(crate) fn wheel(
+        &mut self,
+        ctx: &egui::Context,
+        raw: &mut egui::RawInput,
+        legacy: u8,
+    ) -> bool {
+        let before = (self.number_size, self.text_size, self.unified_size);
+        let roles = if self.joined {
+            &[Role::Both][..]
+        } else {
+            &[Role::Numbers, Role::Chinese][..]
+        };
+        let mut pointer = ctx.pointer_hover_pos();
+        raw.events.retain(|event| {
+            match event {
+                egui::Event::PointerMoved(p) => pointer = Some(*p),
+                egui::Event::PointerGone => pointer = None,
+                egui::Event::MouseWheel {
+                    delta, modifiers, ..
+                } if delta.y != 0. => {
+                    for role in roles {
+                        let id = ctx
+                            .data(|d| d.get_temp::<egui::Id>(egui::Id::new(("size-field", role))));
+                        let hit = id.and_then(|id| {
+                            ctx.data(|d| d.get_temp::<(egui::Rect, egui::LayerId)>(id))
+                        });
+                        if hit.is_some_and(|(r, l)| {
+                            pointer.is_some_and(|p| r.contains(p) && ctx.layer_id_at(p) == Some(l))
+                        }) {
+                            let slot = match role {
+                                Role::Numbers => &mut self.number_size,
+                                Role::Chinese => &mut self.text_size,
+                                _ => &mut self.unified_size,
+                            };
+                            let step = if modifiers.ctrl || modifiers.command {
+                                5
+                            } else {
+                                1
+                            };
+                            *slot = Some(
+                                (slot.unwrap_or(legacy) as i16
+                                    + if delta.y > 0. { step } else { -step })
+                                .clamp(12, 28) as u8,
+                            );
+                            return false;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            true
+        });
+        before != (self.number_size, self.text_size, self.unified_size)
+    }
+    pub(crate) fn number_size(&self, legacy: u8) -> f32 {
+        (if self.joined {
+            self.unified_size
+        } else {
+            self.number_size
+        })
+        .unwrap_or(legacy)
+        .clamp(12, 28) as f32
+    }
+    pub(crate) fn text_size(&self, legacy: u8) -> f32 {
+        (if self.joined {
+            self.unified_size
+        } else {
+            self.text_size
+        })
+        .unwrap_or(legacy)
+        .clamp(12, 28) as f32
+    }
     pub(crate) fn same_fonts(&self, other: &Self) -> bool {
+        // Size-only edits invalidate the app's galley through Appearance's
+        // equality check. Avoid reloading font bytes and rebuilding the atlas.
         self.interface == other.interface && self.same_expression_fonts(other)
     }
     fn same_expression_fonts(&self, other: &Self) -> bool {
@@ -124,7 +201,7 @@ impl Choices {
         picker(ui, Role::Ui, &mut self.interface, self.mono);
         ui.weak("用于菜单、工具栏和设置；缺少的字形由系统字体补齐。");
     }
-    pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn settings_ui(&mut self, ui: &mut egui::Ui, legacy: u8) {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.joined, false, "分别设置");
             ui.selectable_value(&mut self.joined, true, "统一设置");
@@ -133,24 +210,30 @@ impl Choices {
                 .on_hover_text("仅过滤候选列表，不更改已选字体。");
         });
         if self.joined {
-            picker(ui, Role::Both, &mut self.both, self.mono);
+            let mut size = self.unified_size.unwrap_or(legacy);
+            sized_picker(ui, Role::Both, &mut self.both, self.mono, &mut size);
+            if size != self.unified_size.unwrap_or(legacy) {
+                self.unified_size = Some(size);
+            }
         } else {
-            picker(ui, Role::Numbers, &mut self.numbers, self.mono);
-            picker(ui, Role::Chinese, &mut self.chinese, self.mono);
+            let mut n = self.number_size.unwrap_or(legacy);
+            let mut t = self.text_size.unwrap_or(legacy);
+            sized_picker(ui, Role::Numbers, &mut self.numbers, self.mono, &mut n);
+            sized_picker(ui, Role::Chinese, &mut self.chinese, self.mono, &mut t);
+            if n != self.number_size.unwrap_or(legacy) {
+                self.number_size = Some(n);
+            }
+            if t != self.text_size.unwrap_or(legacy) {
+                self.text_size = Some(t);
+            }
         }
         // egui installs new font definitions at the next frame boundary.
-        let family = FontFamily::Name(LATIN.into());
-        let ready = self.custom() && ui.fonts(|f| f.families().contains(&family));
         let sample = "1 海里 转 m   =   1,852 m".to_owned();
-        let id = FontId::monospace(17.);
+        let id = FontId::monospace(self.number_size(legacy));
         let color = ui.visuals().text_color();
-        let galley = if ready {
-            self.label(ui.painter(), sample, id, color)
-        } else {
-            ui.painter().layout_no_wrap(sample, id, color)
-        };
+        let galley = self.label(ui.painter(), sample, id, color, self.text_size(legacy));
         let (rect, _) =
-            ui.allocate_exact_size(egui::vec2(ui.available_width(), 30.), egui::Sense::hover());
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.), egui::Sense::hover());
         ui.painter()
             .rect_filled(rect, 4., ui.visuals().extreme_bg_color);
         ui.painter_at(rect)
@@ -294,19 +377,303 @@ impl Choices {
         text: String,
         font: FontId,
         color: egui::Color32,
+        text_size: f32,
     ) -> Arc<egui::Galley> {
-        if !self.custom() {
-            return painter.layout_no_wrap(text, font, color);
-        }
+        let number_size = font.size;
         let mut job = LayoutJob::simple_singleline(text, font, color);
-        self.style_job(&mut job);
+        let ready = !self.custom()
+            || painter
+                .ctx()
+                .fonts(|f| f.families().contains(&FontFamily::Name(LATIN.into())));
+        if ready {
+            self.style_job(&mut job);
+        }
+        self.style_sizes(&mut job, number_size, text_size);
         painter.layout_job(job)
     }
+
+    pub(crate) fn style_sizes(&self, job: &mut LayoutJob, number_size: f32, text_size: f32) {
+        let delta = text_size - number_size;
+        if delta == 0. {
+            return;
+        }
+        let old = std::mem::take(&mut job.sections);
+        for mut section in old {
+            if section.format.color == egui::Color32::TRANSPARENT || section.byte_range.is_empty() {
+                job.sections.push(section);
+                continue;
+            }
+            let proportional = matches!(&section.format.font_id.family, FontFamily::Proportional)
+                || section.format.font_id.family == FontFamily::Name(ANNOTATIONS.into());
+            if proportional {
+                section.format.font_id.size = (section.format.font_id.size + delta).max(8.);
+                job.sections.push(section);
+                continue;
+            }
+            let start = section.byte_range.start;
+            let text = &job.text[section.byte_range.clone()];
+            let mut is_text = text.starts_with(char::is_alphabetic);
+            for (offset, c) in text.char_indices().skip(1) {
+                if c.is_alphabetic() != is_text {
+                    let mut head = section.clone();
+                    head.byte_range.end = start + offset;
+                    if is_text {
+                        head.format.font_id.size = (head.format.font_id.size + delta).max(8.);
+                    }
+                    job.sections.push(head);
+                    section.byte_range.start = start + offset;
+                    section.leading_space = 0.;
+                    is_text = !is_text;
+                }
+            }
+            if is_text {
+                section.format.font_id.size = (section.format.font_id.size + delta).max(8.);
+            }
+            job.sections.push(section);
+        }
+    }
+}
+
+fn size_control(ui: &mut egui::Ui, role: Role, size: &mut u8) {
+    let id = ui.make_persistent_id(("font-size", role));
+    let hit = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.;
+            ui.label("字号");
+            size_spinner(ui, id, size);
+        })
+        .response;
+    let rect = hit.rect.intersect(ui.clip_rect());
+    ui.data_mut(|d| d.insert_temp(id, (rect, ui.layer_id())));
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(("size-field", role)), id));
+    if ui.ctx().viewport_id() != egui::ViewportId::ROOT && ui.rect_contains_pointer(rect) {
+        ui.input_mut(|i| {
+            i.smooth_scroll_delta.y = 0.;
+            i.raw_scroll_delta.y = 0.;
+            i.events.retain(|e| {
+                if let egui::Event::MouseWheel {
+                    delta, modifiers, ..
+                } = e
+                    && delta.y != 0.
+                {
+                    let step = if modifiers.ctrl || modifiers.command {
+                        5
+                    } else {
+                        1
+                    };
+                    *size = (*size as i16 + if delta.y > 0. { step } else { -step }).clamp(12, 28)
+                        as u8;
+                    false
+                } else {
+                    true
+                }
+            });
+        });
+    }
+    hit.on_hover_text("输入字号，滚轮微调 1，Ctrl+滚轮调节 5");
+}
+
+fn size_spinner(ui: &mut egui::Ui, id: egui::Id, size: &mut u8) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(112., 26.), egui::Sense::hover());
+    let arrows = egui::Rect::from_min_max(egui::pos2(rect.right() - 22., rect.top()), rect.max);
+    let field = egui::Rect::from_min_max(rect.min, egui::pos2(arrows.left(), rect.bottom()));
+    let focused = ui.memory(|m| m.has_focus(id));
+    let mut text = ui
+        .data_mut(|d| d.remove_temp::<(String, u8)>(id.with("draft")))
+        .filter(|(_, previous)| focused && previous == size)
+        .map(|(text, _)| text)
+        .unwrap_or_else(|| size.to_string());
+    let response = ui.put(
+        field,
+        egui::TextEdit::singleline(&mut text)
+            .id(id)
+            .horizontal_align(egui::Align::Center)
+            .vertical_align(egui::Align::Center)
+            .margin(egui::Margin::symmetric(4, 3))
+            .clip_text(true),
+    );
+    if response.changed()
+        && let Ok(n) = text.trim().parse::<u8>()
+        && (12..=28).contains(&n)
+    {
+        *size = n;
+    }
+    if response.lost_focus()
+        || (response.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+    {
+        if let Ok(n) = text.trim().parse::<i32>() {
+            *size = n.clamp(12, 28) as u8;
+        }
+        text = size.to_string();
+    }
+    for (up, area) in [
+        (
+            true,
+            egui::Rect::from_min_max(arrows.min, arrows.right_center()),
+        ),
+        (
+            false,
+            egui::Rect::from_min_max(arrows.left_center(), arrows.max),
+        ),
+    ] {
+        let r = ui.interact(area, id.with(up), egui::Sense::click());
+        let visuals = ui.style().interact(&r);
+        ui.painter().rect(
+            area,
+            2.,
+            visuals.bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+        let center = area.center();
+        let dy = if up { -2. } else { 2. };
+        ui.painter().add(egui::Shape::line(
+            vec![
+                center + egui::vec2(-3.5, -dy),
+                center + egui::vec2(0., dy),
+                center + egui::vec2(3.5, -dy),
+            ],
+            egui::Stroke::new(1.2_f32, visuals.text_color()),
+        ));
+        if r.clicked() {
+            *size = (*size as i16 + if up { 1 } else { -1 }).clamp(12, 28) as u8;
+            text = size.to_string();
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(id.with("draft"), (text, *size)));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_spinner_has_wide_text_field_and_stacked_single_step_buttons() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("spinner-test");
+        let mut size = 16;
+        let mut field = egui::Rect::NOTHING;
+        let mut render = |events: Vec<egui::Event>| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| size_spinner(ui, id, &mut size));
+                    field = ctx.read_response(id).unwrap().rect;
+                },
+            );
+            (size, field)
+        };
+        render(vec![]);
+        let (_, field) = render(vec![]);
+        assert!(field.width() >= 85.);
+        for (up, expected) in [(true, 17), (false, 16)] {
+            let position = ctx.read_response(id.with(up)).unwrap().rect.center();
+            for pressed in [true, false] {
+                render(vec![
+                    egui::Event::PointerMoved(position),
+                    egui::Event::PointerButton {
+                        pos: position,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+            assert_eq!(render(vec![]).0, expected);
+        }
+    }
+
+    #[test]
+    fn independent_sizes_preserve_fonts_source_and_legacy_settings() {
+        let mut choices: Choices = serde_json::from_str("{}").unwrap();
+        assert_eq!((choices.number_size(17), choices.text_size(17)), (17., 17.));
+        let previous = choices.clone();
+        choices.number_size = Some(13);
+        choices.text_size = Some(24);
+        assert!(choices.same_fonts(&previous));
+        let raw = "买菜52+meal108元转CNY";
+        let mut job =
+            LayoutJob::simple_singleline(raw.into(), FontId::monospace(13.), egui::Color32::WHITE);
+        choices.style_sizes(&mut job, 13., 24.);
+        assert_eq!(job.text, raw);
+        let mut cursor = 0;
+        for section in &job.sections {
+            assert_eq!(section.byte_range.start, cursor);
+            cursor = section.byte_range.end;
+            let text = &job.text[section.byte_range.clone()];
+            assert_eq!(
+                section.format.font_id.size,
+                if text.starts_with(char::is_alphabetic) {
+                    24.
+                } else {
+                    13.
+                }
+            );
+        }
+        assert_eq!(cursor, raw.len());
+        choices.joined = true;
+        assert_eq!((choices.number_size(17), choices.text_size(17)), (17., 17.));
+        choices.unified_size = Some(20);
+        assert_eq!((choices.number_size(17), choices.text_size(17)), (20., 20.));
+        choices.joined = false;
+        let restored: Choices =
+            serde_json::from_str(&serde_json::to_string(&choices).unwrap()).unwrap();
+        assert_eq!(
+            (restored.number_size(17), restored.text_size(17)),
+            (13., 24.)
+        );
+    }
+
+    #[test]
+    fn each_size_wheel_is_independent_and_respects_popup_layers() {
+        let ctx = egui::Context::default();
+        let mut choices = Choices::default();
+        for _ in 0..2 {
+            let _ = ctx.run(Default::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| choices.settings_ui(ui, 15));
+            });
+        }
+        for (role, ctrl, delta, expected) in [
+            (Role::Numbers, false, 1., 16.),
+            (Role::Chinese, true, 1., 20.),
+            (Role::Numbers, true, -1., 12.),
+        ] {
+            let id = ctx
+                .data(|d| d.get_temp::<egui::Id>(egui::Id::new(("size-field", role))))
+                .unwrap();
+            let (rect, _) = ctx
+                .data(|d| d.get_temp::<(egui::Rect, egui::LayerId)>(id))
+                .unwrap();
+            let mut raw = egui::RawInput {
+                events: vec![
+                    egui::Event::PointerMoved(rect.center()),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Line,
+                        delta: egui::vec2(0., delta),
+                        modifiers: egui::Modifiers {
+                            ctrl,
+                            ..Default::default()
+                        },
+                    },
+                ],
+                ..Default::default()
+            };
+            assert!(choices.wheel(&ctx, &mut raw, 15));
+            assert_eq!(raw.events.len(), 1);
+            assert_eq!(
+                if role == Role::Numbers {
+                    choices.number_size(15)
+                } else {
+                    choices.text_size(15)
+                },
+                expected
+            );
+        }
+        assert_eq!((choices.number_size(15), choices.text_size(15)), (12., 20.));
+    }
 
     #[test]
     fn portable_text_styles_unit_symbols_and_variables_without_changing_source() {
